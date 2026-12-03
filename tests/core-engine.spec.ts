@@ -1643,12 +1643,12 @@ describe('quiet receipts', () => {
     h.engine.receive(trigger('2', { actor: guest })); h.engine.reevaluate('2'); h.pump()
     expect(h.decide(h.requests.at(-1)!, { kind: 'ignore', reason: 'Plain chat.' }).strength).toBe('inferred')
     expect(receiptsOf(h, '2')).toEqual([])
-    process.env.DSH_SUPERAGENT_SILENT_RECEIPTS = 'off'
+    process.env.RICE_FISH_SILENT_RECEIPTS = 'off'
     try {
       h.engine.receive(trigger('3', { threads: [{ source: 'chat', id: 't9' }] })); h.pump()
       h.decide(h.requests.at(-1)!, { kind: 'ignore', reason: 'Only a greeting.' })
       expect(receiptsOf(h, '3')).toEqual([])
-    } finally { delete process.env.DSH_SUPERAGENT_SILENT_RECEIPTS }
+    } finally { delete process.env.RICE_FISH_SILENT_RECEIPTS }
   })
 })
 

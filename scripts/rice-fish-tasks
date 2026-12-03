@@ -2,9 +2,9 @@
 /**
  * What the bot is working on right now, and what it finished recently.
  *
- *   ./scripts/dsh-superagent-tasks          # running tickets, then the last 10
- *   ./scripts/dsh-superagent-tasks -n 20    # more history
- *   ./scripts/dsh-superagent-tasks --all    # every ticket
+ *   ./scripts/rice-fish-tasks          # running tickets, then the last 10
+ *   ./scripts/rice-fish-tasks -n 20    # more history
+ *   ./scripts/rice-fish-tasks --all    # every ticket
  *
  * Reads the orchestrator store directly (read-only) and prints local time.
  */
@@ -79,5 +79,5 @@ for (const t of recent) {
 
 const open = tickets.filter(t => !t.ended).length
 const total = tickets.length
-console.log(`\n共 ${total} 单，未结束 ${open} 单。查看详情: ${process.env.DSH_SUPERAGENT_PANEL ?? '面板地址见部署配置'}\n`)
+console.log(`\n共 ${total} 单，未结束 ${open} 单。查看详情: ${process.env.RICE_FISH_PANEL ?? '面板地址见部署配置'}\n`)
 db.close()

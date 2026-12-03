@@ -1,6 +1,6 @@
 # 改造说明
 
-本仓库是 dsh-superagent 的本地化改造版，用于一个多仓库 monorepo 团队的日常交付。上游是 DeepSeek Harness 的 bundle，MIT 许可，`LICENSE` 与其版权声明保留原样。
+本仓库基于 DeepSeek Harness 的 superagent bundle 改造而来，用于一个多仓库 monorepo 团队的日常交付。MIT 许可，`LICENSE` 与其版权声明保留原样。
 
 改造动机：上游的设计刻意少说话（只有"有结果"或"要人决策"时才开口）。实际运行下来发现，这个策略在团队协作场景里会带来三个问题——发出去的消息石沉大海、长任务跑到一半没人知道还在跑、想叫停只能去面板上点。另外上游没有多 agent 组队的规则，执行层遇到跨文件的活只能一个人硬扛。
 
@@ -21,7 +21,7 @@
 
 消息 id 由 Trigger 派生（`key('receipt', trigger.id)`），所以重试不会重复发。
 
-开关：`DSH_SUPERAGENT_SILENT_RECEIPTS=off` 恢复上游的完全静默行为。
+开关：`RICE_FISH_SILENT_RECEIPTS=off` 恢复上游的完全静默行为。
 
 ## 二、长任务的"还在跑"提示
 
@@ -51,7 +51,7 @@
 
 标记有两个，任一命中即视为 agent 自己产生的文本：
 
-- `<!-- dsh-superagent:` —— 机器可读的注释标记
+- `<!-- rice-fish:` —— 机器可读的注释标记
 - `This is by an automated agent, not a human.` —— 提示词要求每条 GitHub 发言都带的首行
 
 这样人工用同一账号发的消息能正常进入闸门，agent 自己的发言仍然被过滤。
@@ -112,6 +112,6 @@ git apply patches/customization.patch
 | `src/sources/github.ts` | 收紧 agent 发言判定 |
 | `src/sources/github-trigger.ts` | 同上 |
 | `prompts/work.md` | 追加 Team 段 |
-| `scripts/dsh-superagent` | 运维 CLI 调整 |
+| `scripts/rice-fish` | 运维 CLI 调整 |
 
 其余文件和上游一致。
