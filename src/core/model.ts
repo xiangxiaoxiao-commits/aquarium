@@ -303,6 +303,12 @@ export interface Ticket {
   origin: { triggerId: string; triggerIds: string[] }
   /** What its Executor chose: its short name, directory and assignment text. */
   execution?: Execution
+  /**
+   * The worker's own account of where the work stands, written with a report and read back when a later Assignment starts.
+   * A Session's history is compacted as it grows; this survives, so a resumed turn does not have to rebuild the state of the
+   * work from what the summary still remembers.
+   */
+  checkpoint?: { text: string; at: string; assignmentId: string }
   /** The latest failed delivery of an Input to its worker, until a delivery succeeds. */
   delivery?: { error: string; at: string }
 }

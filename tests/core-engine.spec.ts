@@ -538,6 +538,18 @@ describe('follow-up owners', () => {
     // The ticket no longer counts as having reached it, so its candidate names no ticket that gave no reason.
     expect([h.repo.triggers.disposition('2')!.fanout, h.repo.triggers.disposition('3')!.fanout]).toEqual([[ticketId], []])
   })
+  it('keeps a checkpoint across assignments so a resumed turn reads it instead of rebuilding state', () => {
+    const h = harness()
+    const ticketId = accepted(h).ticketId!
+    const first = h.repo.tickets.get(ticketId)!.assignments.at(-1)!.id
+    h.engine.report(ticketId, { state: 'progress', summary: 'midway', checkpoint: 'schema migrated; next: rerun the ingestion; psql to the old host is gone' })
+    expect(h.repo.tickets.get(ticketId)!.checkpoint).toEqual({
+      text: 'schema migrated; next: rerun the ingestion; psql to the old host is gone', at: expect.any(String), assignmentId: first })
+    // A later report without one leaves the stored checkpoint alone: only a worker that writes one replaces it.
+    h.engine.report(ticketId, { state: 'progress', summary: 'still going' })
+    expect(h.repo.tickets.get(ticketId)!.checkpoint!.text).toContain('schema migrated')
+    expect(h.repo.tickets.get(ticketId)!.checkpoint!.assignmentId).toBe(first)
+  })
   it('keeps a ticket open after its pull request merged while its worker is on a person\'s message it took up after its last report',
     () => {
     for (const taken of [true, false]) {

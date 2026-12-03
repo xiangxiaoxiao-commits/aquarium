@@ -88,6 +88,32 @@ node scripts/ingest-knowledge-skills.mjs knowledge.md /tmp/prompts-baseline.json
 
 修改生效时机是 `next-request`：各 Session 在下一次模型调用时才切到新 revision。
 
+## 七、断点续做
+
+**原行为**：worker 每轮结束只写一句 summary。下一轮 Assignment 启动时，它手上只有工单范围和这个 Session 被压缩过的历史。续接次数一多，前面试过什么、为什么不通，基本靠模型自己从摘要里回忆。
+
+实测数据：40 张工单里 26 张跑过 2 轮以上，最多的一张跑了 19 轮。这类工单的共同点是每轮都要重新摸一遍环境。
+
+**改法**：给工单加一个 checkpoint，由 worker 自己写，跨 Assignment 存活。
+
+- `orchestrator_report` 新增可选参数 `checkpoint`（不超过 1500 字）：做到哪了、下一步是什么、哪条路试过不通
+- 写入 `Ticket.checkpoint`，带时间和写入它的 Assignment id
+- 新一轮 Assignment 启动时，第一句话就带上它，worker 先读再动手
+- `prompts/work.md` 相应要求：一轮结束还有活，就写 checkpoint
+
+和原有机制的分工：compaction 负责压掉旧历史，checkpoint 负责保留"这活现在到哪一步"。前者是被动的，由长度触发；后者是主动的，由 worker 判断。
+
+涉及文件：
+
+| 文件 | 改动 |
+|---|---|
+| `src/core/model.ts` | `Ticket.checkpoint` 字段 |
+| `src/core/assignments.ts` | 报告中带 checkpoint 时落库 |
+| `src/app/tools/executor.ts` | 工具参数与传递 |
+| `src/executor/harness.ts` | 注入新一轮的首条消息 |
+| `prompts/work.md` | worker 写入时机 |
+| `tests/core-engine.spec.ts` | 跨 Assignment 保留、无 checkpoint 不覆盖 |
+
 ## 应用补丁
 
 补丁以改动前的版本为基准，路径带 `a/` `b/` 前缀：
@@ -104,15 +130,20 @@ git apply patches/customization.patch
 | 文件 | 改动性质 |
 |---|---|
 | `src/core/evals.ts` | 新增静默回执 |
+| `src/core/model.ts` | `Ticket.checkpoint` 字段 |
+| `src/core/assignments.ts` | 报告落 checkpoint |
 | `src/app/runtime.ts` | 新增 nudgeStalled |
 | `src/app/passes.ts` | 调度 nudge 检查 |
 | `src/app/source-context.ts` | 暴露 stopTicket |
+| `src/app/tools/executor.ts` | 报告工具加 checkpoint 参数 |
+| `src/executor/harness.ts` | 新一轮注入 checkpoint |
 | `src/sources/host.ts` | 接口加 stop |
 | `src/sources/feishu-loops.ts` | 命令前置处理 |
 | `src/sources/github.ts` | 收紧 agent 发言判定 |
 | `src/sources/github-trigger.ts` | 同上 |
-| `prompts/work.md` | 追加 Team 段 |
+| `prompts/work.md` | 追加 Team 段与 checkpoint 要求 |
 | `scripts/rice-fish` | 运维 CLI 调整 |
+| `tests/core-engine.spec.ts` | 覆盖 checkpoint 生命周期 |
 
 其余文件和上游一致。
 
