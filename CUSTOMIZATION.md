@@ -115,3 +115,41 @@ git apply patches/customization.patch
 | `scripts/rice-fish` | 运维 CLI 调整 |
 
 其余文件和上游一致。
+
+## 从上游版本迁移
+
+改名不是纯文字替换，改完之后旧的部署配置对不上。已经在跑的上游版本要切过来，需要同步这几处：
+
+**1. profile 的插件 id。** `~/.dsh/profiles/<profile>/cordis.patch.yml` 里给插件传参的条目按 id 匹配：
+
+```yaml
+# 改前
+- id: dsh-superagent
+  config:
+    stateDir: /path/to/state/superagent
+- id: dsh-superagent-feishu
+  disabled: false
+
+# 改后
+- id: rice-fish
+  config:
+    stateDir: /path/to/state/superagent
+- id: rice-fish-feishu
+  disabled: false
+```
+
+`stateDir` 不用改，工单、触发、会话数据都能直接读，跟代码里的名字无关。
+
+**2. profile 的依赖名。** profile 目录下的 `package.json` 里那条 link 依赖，键名要跟着改：
+
+```json
+{ "dependencies": { "rice-fish": "link:/home/me/rice-fish" } }
+```
+
+**3. 环境变量。** 部署里如果设过 `DSH_SUPERAGENT_*`，全部换成 `RICE_FISH_*`（GitHub 账号、仓库名、飞书 bot、静默回执开关等）。代码里没有兼容旧名的回退逻辑，旧变量会被直接忽略。
+
+**4. worker 侧引用。** prepare 命令、`AGENTS.md`、运维脚本里凡是写死 `dsh-superagent` 路径或变量名的地方都要改。session 名 `worker-<ticket id>` 不受影响。
+
+**5. 重启。** 插件 id 变了，旧进程不会自动加载新条目，需要停掉再起。
+
+已经产生的工单目录和状态库不用清理，改名不影响存量数据。
