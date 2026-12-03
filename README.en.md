@@ -1,8 +1,8 @@
 # rice-fish
 
-[简体中文](README.zh-CN.md) | English
+[简体中文](README.md) | English
 
-> **This is a customized fork.** Changes against upstream are documented in [CUSTOMIZATION.md](CUSTOMIZATION.md); the full diff is in `patches/customization.patch`. Upstream code is by the DeepSeek Harness team, MIT licensed.
+> **This is a customized fork.** On top of upstream it adds receipts for messages that end without work, a still-running notice for long turns, Feishu commands handled at the source, a checkpoint a worker leaves for the next assignment, and rules for spawning reviewers. Each is documented in [CUSTOMIZATION.md](CUSTOMIZATION.md); the full diff is in `patches/customization.patch`. Upstream code is by the DeepSeek Harness team, MIT licensed.
 
 > **Research prototype for reference only, not an official DeepSeek product.** This code grew out of our team's day-to-day development work, with much of the engineering done by coding agents. Treat it as research code, not production-ready software. It may still contain bugs, and its coding style and engineering practices may be inconsistent. Review and adapt it before using it in your own environment.
 >
