@@ -116,40 +116,30 @@ git apply patches/customization.patch
 
 其余文件和上游一致。
 
-## 从上游版本迁移
+## 运行时配置
 
-改名不是纯文字替换，改完之后旧的部署配置对不上。已经在跑的上游版本要切过来，需要同步这几处：
+代码里的标识要和部署配置一致，否则插件不加载，参数也不生效。
 
-**1. profile 的插件 id。** `~/.dsh/profiles/<profile>/cordis.patch.yml` 里给插件传参的条目按 id 匹配：
+**插件 id。** profile 下的 `cordis.patch.yml` 按 id 给插件传参：
 
 ```yaml
-# 改前
-- id: dsh-superagent
-  config:
-    stateDir: /path/to/state/superagent
-- id: dsh-superagent-feishu
-  disabled: false
-
-# 改后
 - id: rice-fish
   config:
-    stateDir: /path/to/state/superagent
+    stateDir: /path/to/state
 - id: rice-fish-feishu
   disabled: false
 ```
 
-`stateDir` 不用改，工单、触发、会话数据都能直接读，跟代码里的名字无关。
+`stateDir` 指向状态目录，工单、触发、会话数据都在里面，和代码里的命名无关。
 
-**2. profile 的依赖名。** profile 目录下的 `package.json` 里那条 link 依赖，键名要跟着改：
+**依赖键名。** profile 目录的 `package.json` 里，link 依赖的键名要和包名一致：
 
 ```json
 { "dependencies": { "rice-fish": "link:/home/me/rice-fish" } }
 ```
 
-**3. 环境变量。** 部署里如果设过 `DSH_SUPERAGENT_*`，全部换成 `RICE_FISH_*`（GitHub 账号、仓库名、飞书 bot、静默回执开关等）。代码里没有兼容旧名的回退逻辑，旧变量会被直接忽略。
+**环境变量。** 统一用 `RICE_FISH_` 前缀，覆盖代码平台账号、仓库名、飞书 bot、静默回执开关等。代码里没有旧前缀的兼容回退，写错会被直接忽略。
 
-**4. worker 侧引用。** prepare 命令、`AGENTS.md`、运维脚本里凡是写死 `dsh-superagent` 路径或变量名的地方都要改。session 名 `worker-<ticket id>` 不受影响。
+**worker 侧引用。** prepare 命令、`AGENTS.md`、运维脚本里引用包路径和变量名的地方要和上面一致。session 名 `worker-<ticket id>` 与命名无关，不需要动。
 
-**5. 重启。** 插件 id 变了，旧进程不会自动加载新条目，需要停掉再起。
-
-已经产生的工单目录和状态库不用清理，改名不影响存量数据。
+**生效时机。** 插件 id 在进程启动时加载，改完要重启。
