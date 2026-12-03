@@ -1,0 +1,117 @@
+# 改造说明
+
+本仓库是 dsh-superagent 的本地化改造版，用于一个多仓库 monorepo 团队的日常交付。上游是 DeepSeek Harness 的 bundle，MIT 许可，`LICENSE` 与其版权声明保留原样。
+
+改造动机：上游的设计刻意少说话（只有"有结果"或"要人决策"时才开口）。实际运行下来发现，这个策略在团队协作场景里会带来三个问题——发出去的消息石沉大海、长任务跑到一半没人知道还在跑、想叫停只能去面板上点。另外上游没有多 agent 组队的规则，执行层遇到跨文件的活只能一个人硬扛。
+
+改造分六组，全部代码改动汇总在 [`patches/customization.patch`](patches/customization.patch)（407 行，10 个文件）。
+
+## 一、静默请求的回执
+
+**原版行为**：一条明确消息如果判定不需要开工，什么都不会发生。发言的人无法区分"机器人没看见"和"看过了但不需要做"。
+
+**改法**（`src/core/evals.ts`）：决策结束时如果没有开单，并且强度是明确请求，回一句短话。
+
+- 超时 → "这条我没处理成：研判超时了（模型那边慢）。再发一次，或稍等一会儿叫我。"
+- 配置刚改 → "配置刚改过，这条还在重新判断。要我处理就再说一次。"
+- 其他 → "这条我没处理成。再发一次试试。"
+- 没有动作可做 → 私聊 "在。这条我没看出要做什么，要干活直接说就行。"，群里 "在，这条我没看出要做什么。"
+
+只回明确请求，推断出来的候选（比如没 @ 机器人的群消息）保持沉默，否则群里会很吵。
+
+消息 id 由 Trigger 派生（`key('receipt', trigger.id)`），所以重试不会重复发。
+
+开关：`DSH_SUPERAGENT_SILENT_RECEIPTS=off` 恢复上游的完全静默行为。
+
+## 二、长任务的"还在跑"提示
+
+**原版行为**：worker 干活期间不发声，这是设计意图。但如果一条追问进来，而 worker 正在跑一个十分钟的编译，这个人会以为消息丢了。
+
+**改法**（`src/app/runtime.ts` + `src/app/passes.ts`）：每 30 秒检查一遍运行中的工单，发现有等待中的消息、且 worker 已静默超过 5 分钟，就发一条"还在跑"。
+
+限制条件写在代码里：一个 assignment 对同一批等待消息只提醒一次，重复追问不会增加新的打扰对象。
+
+## 三、飞书命令直接处理
+
+**原版行为**：人发的任何消息都走 Trigger → Eval → Ticket 流程，包括 `/停 xxx` 这种纯运维命令。
+
+**改法**（`src/sources/feishu-loops.ts`）：收到消息先过一遍命令解析，命中就在 Source 层直接答复并返回，不进后续流程。
+
+配套改动（`src/app/source-context.ts` + `src/sources/host.ts`）：把 `stopTicket` 暴露给 Source 层，让命令真的能停掉工单和它的 assignment。
+
+支持的命令和匹配规则见 `src/sources/feishu-commands.ts`。关键词匹配到多张或零张工单时会明确说明看到了哪几张，不会静默失败。
+
+## 四、agent 账号发言的判定
+
+**原版行为**：只要消息作者是 agent 账号（`item.user.login` 等于部署账号），一律跳过。出发点是避免自己回复自己形成循环。
+
+**问题**：如果人用同一个账号手工发消息（很常见，尤其凭据共用的环境），这些消息会被当成自己的回复吞掉。
+
+**改法**（`src/sources/github.ts` + `src/sources/github-trigger.ts`）：把判定从"作者是 agent"收紧为"作者是 agent **且**正文带 agent 标记"。
+
+标记有两个，任一命中即视为 agent 自己产生的文本：
+
+- `<!-- dsh-superagent:` —— 机器可读的注释标记
+- `This is by an automated agent, not a human.` —— 提示词要求每条 GitHub 发言都带的首行
+
+这样人工用同一账号发的消息能正常进入闸门，agent 自己的发言仍然被过滤。
+
+## 五、多 agent 组队规则
+
+**原版行为**：`prompts/work.md` 里没有组队约定，执行层遇到跨文件的活只能单干。
+
+**改法**：在 `prompts/work.md` 末尾追加 Team 段：
+
+> An assignment that spans several files, or whose correctness cannot be judged from the diff alone, is Team work: record the plan on the shared task board, spawn a reviewer with the diff and the checks to re-run, and wait for it before reporting ready.
+>
+> The reviewer reads the diff and runs the checks itself; restating the Lead summary is not a review, and a passing claim without its own evidence is not acceptance.
+>
+> Keep the team minimal: one reviewer for a localized change, add an investigator only when locating the code is itself uncertain.
+>
+> A single-file edit with a passing check needs no teammate.
+
+规则本身不带代码，靠现有工具（`todo_write`、`subagent`、`orchestrator_report`）实现。派生出来的角色拿不到工单历史，只有 diff 和检查命令，所以必须自己跑一遍才能给出结论。
+
+## 六、知识入库脚本
+
+`scripts/ingest-knowledge-skills.mjs` 把一份大 markdown 按行区间切成多个 skill，并生成 `PUT /orchestrator/api/prompts` 的请求体。
+
+关键约束：自定义 skill 的 description 取正文前 120 字符（`src/app/sessions.ts`），所以每一段开头必须先写"什么时候该用我"，否则模型无法路由到这个 skill。
+
+用法：
+
+```bash
+node scripts/ingest-knowledge-skills.mjs knowledge.md /tmp/prompts-baseline.json
+```
+
+`prompts-baseline.json` 是最近一次 `GET /orchestrator/api/prompts` 的完整响应，里面的 `current.revision` 会作为 `baseRevision`，对不上就返回 409。
+
+修改生效时机是 `next-request`：各 Session 在下一次模型调用时才切到新 revision。
+
+## 应用补丁
+
+补丁以改动前的版本为基准，路径带 `a/` `b/` 前缀：
+
+```bash
+git apply --check patches/customization.patch   # 先试
+git apply patches/customization.patch
+```
+
+注意补丁只包含代码改动。运行时配置（profile patch、环境变量、worker 基础镜像）不在其中，见 `docs/006-deployment.md` 和 `examples/profile.cordis.patch.yml`。
+
+## 与上游的差异范围
+
+| 文件 | 改动性质 |
+|---|---|
+| `src/core/evals.ts` | 新增静默回执 |
+| `src/app/runtime.ts` | 新增 nudgeStalled |
+| `src/app/passes.ts` | 调度 nudge 检查 |
+| `src/app/source-context.ts` | 暴露 stopTicket |
+| `src/sources/host.ts` | 接口加 stop |
+| `src/sources/feishu-loops.ts` | 命令前置处理 |
+| `src/sources/github.ts` | 收紧 agent 发言判定 |
+| `src/sources/github-trigger.ts` | 同上 |
+| `prompts/work.md` | 追加 Team 段 |
+| `scripts/dsh-superagent` | 运维 CLI 调整 |
+
+其余文件和上游一致。

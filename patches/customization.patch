@@ -1,0 +1,407 @@
+--- a/src/core/evals.ts
++++ b/src/core/evals.ts
+@@ -17,6 +17,8 @@
+ const stronger = (a: Strength, b: Strength): Strength => a === 'explicit' || b === 'explicit' ? 'explicit' : 'inferred'
+ /** How many times in a row an expired Eval queues its Triggers again before it is recorded unavailable. */
+ const REQUEUES = 2
++/** Whether a Decision that ends without a ticket answers the person who asked; `off` silences both receipts. */
++const receiptsOn = (): boolean => process.env.DSH_SUPERAGENT_SILENT_RECEIPTS !== 'off'
+ 
+ /**
+  * Evals runs the Evals of Threads: it batches a Thread's queued Triggers into one Eval, takes its strength, actor, and basis
+@@ -302,6 +304,31 @@
+     }
+     return this.accept(thread, evaluation, outcome)
+   }
++  /**
++   * Answer a person whose message a Decision ended without a ticket, so a silent outcome never reads as a dead bot: an Eval
++   * that ran out of time says so, and one that settled with no work shows the message arrived. Only a person's explicit
++   * candidate is answered; an inferred one, such as an unaddressed group message read as a candidate, stays silent. The
++   * message id derives from the Trigger, so a retried Decision never sends twice.
++   */
++  private answerQuietly(evaluation: Evaluation, decision: Decision): void {
++    if (!receiptsOn() || evaluation.strength !== 'explicit') return
++    const primary = evaluation.primary ?? evaluation.triggerIds[0]
++    const trigger = primary ? this.repo.triggers.get(primary) : undefined
++    if (!trigger?.human || !trigger.channel) return
++    this.options.outbox.send({ id: key('receipt', trigger.id), channel: trigger.channel,
++      text: this.quietText(trigger, decision), kind: 'reply' })
++  }
++  /** What a person reads when their message ended with no work back: the one fact they can act on, in one short line. */
++  private quietText(trigger: Trigger, decision: Decision): string {
++    if (decision.kind === 'unavailable') {
++      switch (decision.reason[0]?.code) {
++        case 'timeout': return '这条我没处理成：研判超时了（模型那边慢）。再发一次，或稍等一会儿叫我。'
++        case 'policyChanged': return '配置刚改过，这条还在重新判断。要我处理就再说一次。'
++        default: return '这条我没处理成。再发一次试试。'
++      }
++    }
++    return trigger.addressed === 'direct' ? '在。这条我没看出要做什么，要干活直接说就行。' : '在，这条我没看出要做什么。'
++  }
+   /** Record an accept with the Mandate the Eval gives, and have Tickets create its ticket. */
+   private accept(thread: Thread, evaluation: Evaluation, outcome: Extract<AssessmentOutcome, { kind: 'accept' }>): Decision {
+     const at = this.now()
+@@ -317,6 +344,8 @@
+   /** Record an Eval's Decision; the Thread's own Eval ends with it, while a gate-only one leaves the Thread's Eval going. */
+   private finish(thread: Thread, evaluation: Evaluation, outcome: Finished): Decision {
+     const decision = this.record(thread, evaluation, outcome)
++    // Every silent outcome ends here, whether an assessor ignored it or its deadline expired: answer the person who asked.
++    if (decision.kind === 'ignore' || decision.kind === 'unavailable') this.answerQuietly(evaluation, decision)
+     // Direct (gate-only) evaluations do not clear the thread's active evaluation.
+     if (thread.evaluating?.id !== evaluation.id) return decision
+     delete thread.evaluating; delete thread.expired
+--- a/src/app/passes.ts
++++ b/src/app/passes.ts
+@@ -10,9 +10,13 @@
+   readonly lifetime: AbortSignal
+   configured(): boolean
+   closing(): boolean
++  /** Lets a worker that has gone quiet say it is still going, while someone is waiting on it. */
++  nudgeStalled(): void
+ }
+ 
+ const now = (): string => new Date().toISOString()
++/** How often a pass asks whether a quiet worker owes someone an answer, in milliseconds: a pass itself runs every two seconds. */
++const NUDGE_MS = 30_000
+ 
+ /**
+  * Schedules and serializes orchestration passes that kick due `Effects` and advance `Engine` evaluations.
+@@ -24,6 +28,7 @@
+   private stopped = false
+   private pumping?: Promise<void>
+   private pumpAgain?: Promise<void>
++  private nudgedAt = 0
+   constructor(private readonly host: PassesHost) {}
+   start(): void { if (!this.stopped) this.timer = setInterval(() => { this.request() }, 2000) }
+   stop(): Promise<unknown> {
+@@ -65,5 +70,7 @@
+     if (this.host.closing()) return
+     // While processing is paused, the Engine only records the pause on active Evals so they do not expire.
+     this.host.engine.evaluateDue()
++    // A worker that has gone quiet while someone waits on it owes that person a word, checked at most every half minute.
++    if (Date.now() - this.nudgedAt >= NUDGE_MS) { this.nudgedAt = Date.now(); this.host.nudgeStalled() }
+   }
+ }
+--- a/src/app/runtime.ts
++++ b/src/app/runtime.ts
+@@ -13,7 +13,7 @@
+ import { mkdirSync } from 'node:fs'
+ import { join } from 'node:path'
+ import { lockSync } from 'proper-lockfile'
+-import { Engine, key, reasonText, type EngineForSettings, type ReceiveResult, type Ticket, type Trigger } from '../core/index.ts'
++import { Engine, key, reasonText, runningAssignment, type EngineForSettings, type ReceiveResult, type Ticket, type Trigger } from '../core/index.ts'
+ import { allowedSender, settingsPolicy } from '../policy.ts'
+ import { SourceRegistry } from '../sources/registry.ts'
+ import { Commands } from '../infra/commands.ts'
+@@ -50,6 +50,8 @@
+ // Source plugins interact with dsh-superagent exclusively through the `SourceHost` service interface.
+ declare module '@deepseek-ai/cordis' { interface Context { orchestrator: SourceHost } }
+ const now = (): string => new Date().toISOString()
++/** How long a running worker may stay quiet, with a message waiting on it, before it says it is still going. */
++const QUIET_MS = 5 * 60_000
+ 
+ /**
+  * Composition root of dsh-superagent that connects `Store`, `Setup`, `Engine`, `SourceRegistry`, `Effects`, `Outbox`, `Passes`, `Sessions`, `Settings`, `Prompts`, `DshExecutor`, and `MasterAssessor`.
+@@ -155,6 +157,7 @@
+       const evals = board.claim('evals', { state: 'ready', detail: 'No unavailable Eval in the last hour' })
+       const evaluateDue = () => { engine.evaluateDue(); evals.set(evalsHealth(store)) }
+       const passes = this.passes = new Passes({ engine: { receive: trigger => engine.receive(trigger), evaluateDue }, effects,
++        nudgeStalled: () => { this.nudgeStalled() },
+         health: this.runtimeHealth, lifetime: this.lifetime, configured: () => setup.configured(), closing: () => this.closing() })
+       this.sourceDeps = { store, engine, outbox, commands, sources, get ready() { return runtime.ready },
+         get deployment() { return setup.deployment }, configured: () => setup.configured(),
+@@ -192,6 +195,27 @@
+   }
+   checkSetup(): void { this.setup.check() }
+   receive(trigger: Trigger): ReceiveResult { return this.passes.receive(trigger) }
++  /**
++   * Lets a worker that has said nothing for a while tell whoever is waiting on it that it is still going, so a follow-up
++   * does not vanish into a busy assignment. One message per assignment per number of waiting messages: repeated asks add
++   * nobody new to inform.
++   */
++  nudgeStalled(): void {
++    for (const ticket of this.store.tickets.open()) {
++      const assignment = runningAssignment(ticket)
++      if (!assignment) continue
++      const spoke = Date.parse(assignment.report?.at ?? assignment.startedAt ?? '')
++      if (!(Date.now() - spoke >= QUIET_MS)) continue
++      const waiting = ticket.inputs.filter(input => input.kind === 'trigger' && input.readAt === null)
++      if (!waiting.length) continue
++      const channel = this.store.triggers.get(ticket.origin.triggerId)?.channel
++      if (!channel) continue
++      const minutes = Math.round((Date.now() - Date.parse(assignment.startedAt ?? '')) / 60_000)
++      const latest = assignment.report?.summary?.trim() ?? ''
++      this.outbox.send({ id: key('nudge', ticket.id, assignment.id, String(waiting.length)), channel, kind: 'reply',
++        text: `还在做，已经 ${minutes} 分钟了。${latest ? `目前：${latest.slice(0, 80)} ` : ''}你刚发的我看到了，做完一起回。` })
++    }
++  }
+   idle(): Promise<void> { return this.passes.idle() }
+   pump(): Promise<void> { return this.passes.pump() }
+   sendReplies(): Promise<void> { return this.outbox.sent() }
+--- a/src/app/source-context.ts
++++ b/src/app/source-context.ts
+@@ -1,5 +1,5 @@
+ /** Scoped runtime context exposed to each Source kind, isolating Sources from direct Store or Engine access. */
+-import type { EngineForSources, ReceiveResult, Trigger } from '../core/index.ts'
++import type { EngineForPeople, EngineForSources, ReceiveResult, Trigger } from '../core/index.ts'
+ import type { Deployment } from '../deployment.ts'
+ import type { Commands } from '../infra/commands.ts'
+ import type { SetupProblem } from '../setup.ts'
+@@ -11,7 +11,7 @@
+ export interface SourceContextDeps {
+   readonly store: Pick<Store, 'atomic' | 'get' | 'set' | 'delete' | 'keys' | 'threads' | 'tickets' | 'triggers' | 'read'>
+   readonly outbox: Pick<Outbox, 'send'>
+-  readonly engine: Pick<EngineForSources, 'bindThread' | 'threadClosed'>
++  readonly engine: Pick<EngineForSources, 'bindThread' | 'threadClosed'> & Pick<EngineForPeople, 'stopTicket'>
+   readonly commands: Commands
+   readonly sources: SourceRegistry
+   /** Throws when accessed before initial setup completes. */
+@@ -61,6 +61,7 @@
+       open: () => store.tickets.open(),
+       bindThread: (id, thread, own) => { deps.engine.bindThread(id, thread, own) },
+       threadClosed: (thread, outcome, at) => { deps.engine.threadClosed(thread, outcome, at) },
++      stop: (id, reason) => { deps.engine.stopTicket(id, reason) },
+     },
+     triggers: { get: id => store.triggers.get(id), latest: thread => store.read.threadTriggers(thread, 1)[0] },
+     notify: message => { deps.outbox.send(message) },
+--- a/src/sources/feishu-loops.ts
++++ b/src/sources/feishu-loops.ts
+@@ -4,6 +4,7 @@
+ import { setTimeout as delay } from 'node:timers/promises'
+ import { z } from 'zod'
+ import { threadKey, type Thread, type Trigger } from '../core/index.ts'
++import { answerCommand } from './feishu-commands.ts'
+ import { feishuChatLink } from './feishu-channel.ts'
+ import type { FeishuBot } from '../deployment.ts'
+ import { validItems, type Tally } from '../infra/commands.ts'
+@@ -24,6 +25,8 @@
+   return resolved
+ }
+ async function receive(ctx: SourceContext, trigger: Trigger): Promise<void> {
++  // A person's command is the bot's own housekeeping: answer it here, without a Trigger, an Eval or a Ticket.
++  if (await answerCommand(ctx, trigger)) return
+   await ctx.receive(trigger)
+   const chatId = String(trigger.meta.chatId ?? '')
+   if (!chatId) return
+--- a/src/sources/github.ts
++++ b/src/sources/github.ts
+@@ -224,7 +224,7 @@
+   for (const item of items) {
+     // Stopping mid-stream aborts before advancing the cursor so unread items are retried.
+     if (stopped(ctx, round)) throw new Error('The GitHub Source stopped during the poll')
+-    if (sameName(item.user.login, login)) continue
++    if (sameName(item.user.login, login) && /<!-- dsh-superagent:|This is by an automated agent, not a human./.test(item.body ?? "")) continue
+     if (id === 'issues') {
+       const issue = IssueSchema.safeParse(item)
+       const pr = issue.success && !!issue.data.pull_request
+@@ -352,7 +352,7 @@
+       // An Issue opened by someone other than the agent since the cursor brings its body so a mention in it reaches the gate.
+       // A mention added by a later edit to the body is not read: only the author can be the actor of the body.
+       const { login } = ctx.deployment.github
+-      const opened = Date.parse(issue.created_at) >= Date.parse(since) && !sameName(issue.user.login, login)
++      const opened = Date.parse(issue.created_at) >= Date.parse(since)
+       if (opened) await ctx.receive(issueTrigger(issue, login))
+       await intakeComments(ctx, { number, isPr: false, url: issue.html_url }, since, round)
+       nameThread(ctx, number, issue.title)
+@@ -394,7 +394,7 @@
+       if (stopped(ctx, round)) throw new Error('The GitHub Source stopped during the poll')
+       const timestamp = Date.parse(comment.updated_at ?? comment.submitted_at ?? comment.created_at ?? '')
+       if (!Number.isFinite(timestamp) || timestamp < Date.parse(since)) continue
+-      if (sameName(comment.user.login, login)) continue
++      if (sameName(comment.user.login, login) && /<!-- dsh-superagent:|This is by an automated agent, not a human./.test(comment.body ?? "")) continue
+       // A review decision without a body still reaches the ticket: a worker may be waiting for that approval.
+       const trigger = commentTrigger(comment, ref, kind, login)
+       if (trigger.text) await ctx.receive(trigger)
+--- a/src/sources/github-trigger.ts
++++ b/src/sources/github-trigger.ts
+@@ -59,14 +59,14 @@
+ }
+ export const mentions = (text: string, login: string): boolean =>
+   new RegExp(`(?:^|[^a-zA-Z0-9_@])@${escapeRegExp(login)}(?![a-zA-Z0-9_-])`, 'i').test(text)
+-const author = (user: { login: string; type?: string }, agent: string) =>
+-  ({ actor: { source: SOURCE, id: user.login }, human: isHumanLogin(user) && !sameName(user.login, agent) })
++const author = (user: { login: string; type?: string }, agent: string, body?: string | null) =>
++  ({ actor: { source: SOURCE, id: user.login }, human: isHumanLogin(user) && !(sameName(user.login, agent) && /<!-- dsh-superagent:|This is by an automated agent, not a human./.test(body ?? "")) })
+ /** Builds a trigger for a comment or review; text is empty for a bodyless comment or a `COMMENTED` review without a body. */
+ export function commentTrigger(comment: GithubComment, ref: PullRef, kind: 'conversation' | 'inline' | 'review', agent: string): Trigger {
+   const at = comment.updated_at ?? comment.submitted_at ?? comment.created_at ?? new Date().toISOString()
+   const version = comment.updated_at ?? comment.submitted_at ?? ''
+   const id = key('github-comment', comment.html_url ?? `github:${ref.number}`, String(comment.id), version)
+-  return { id, source: SOURCE, threads: [{ source: SOURCE, id: String(ref.number) }], ...author(comment.user, agent), at,
++  return { id, source: SOURCE, threads: [{ source: SOURCE, id: String(ref.number) }], ...author(comment.user, agent, comment.body), at,
+     text: commentText(comment, kind),
+     ...(mentions(comment.body ?? '', agent) ? { addressed: 'mention' as const } : {}),
+     channel: githubChannel(ref.number, comment.html_url ?? undefined),
+@@ -82,7 +82,7 @@
+ export function issueTrigger(issue: Opened, agent: string): Trigger {
+   const body = issue.body ?? ''
+   return { id: key('github-issue', String(issue.number)), source: SOURCE,
+-    threads: [{ source: SOURCE, id: String(issue.number) }], ...author(issue.user, agent), at: issue.created_at,
++    threads: [{ source: SOURCE, id: String(issue.number) }], ...author(issue.user, agent, issue.body), at: issue.created_at,
+     text: `${issue.title}\n\n${body}`,
+     ...(mentions(body, agent) ? { addressed: 'mention' as const } : {}),
+     channel: githubChannel(issue.number, issue.html_url), url: issue.html_url, meta: { number: issue.number, isPr: false, kind: 'issue' } }
+--- a/src/sources/host.ts
++++ b/src/sources/host.ts
+@@ -58,6 +58,8 @@
+     bindThread(id: string, thread: ThreadRef, own: boolean): void
+     /** Reports that a followed Thread closed at `at`; each open ticket following it ends once no `own` Thread remains open and no resumed work is still running. */
+     threadClosed(thread: ThreadRef, outcome: 'merged' | 'closed', at: string): void
++    /** Ends an open ticket on a person's behalf, stopping its assignments; unknown or already ended tickets are left alone. */
++    stop(id: string, reason?: string): void
+   }
+   triggers: { get(id: string): Trigger | undefined; /** The newest Trigger on a Thread. */ latest(thread: string): Trigger | undefined }
+   notify(message: OutboundMessage): void
+--- a/prompts/work.md
++++ b/prompts/work.md
+@@ -47,3 +47,9 @@
+ Omit pr_number or use null if no PR exists; never fill it with a placeholder such as 1.
+ A new PR must belong to this ticket branch and the deployment's GitHub account; adopted work uses the original source PR.
+ ready means reviewed implementation with relevant checks passed.
++
++Team
++An assignment that spans several files, or whose correctness cannot be judged from the diff alone, is Team work: record the plan on the shared task board, spawn a reviewer with the diff and the checks to re-run, and wait for it before reporting ready.
++The reviewer reads the diff and runs the checks itself; restating the Lead summary is not a review, and a passing claim without its own evidence is not acceptance.
++Keep the team minimal: one reviewer for a localized change, add an investigator only when locating the code is itself uncertain.
++A single-file edit with a passing check needs no teammate.
+--- a/scripts/dsh-superagent
++++ b/scripts/dsh-superagent
+@@ -15,6 +15,7 @@
+ import shlex
+ import shutil
+ import signal
++import sqlite3
+ import subprocess
+ import sys
+ import time
+@@ -168,6 +169,107 @@
+         path.unlink(missing_ok=True)
+ 
+ 
++def bundles_problem(profile):
++    """Return why a bundle the profile declares cannot load, or None when every one resolves.
++
++    A bundle that is declared but not installed makes DSH compose an incomplete plugin tree. It only
++    warns about the entries it could not activate, and the agent then rejects every turn before the
++    first step, which reads as a silent outage with a health report that still looks healthy.
++    Resolution runs through Node from the profile directory and the dsh package directory, because
++    DSH resolves its own dependencies from the latter and a linked bundle from the former.
++    """
++    root = Path.home() / '.dsh' / 'profiles' / profile
++    manifest = root / 'package.json'
++    if not manifest.exists():
++        return None
++    try:
++        declared = json.loads(manifest.read_text()).get('dsh', {}).get('profile', {}).get('bundles') or []
++    except (OSError, ValueError) as error:
++        return f'{manifest} cannot be read: {error}'
++    if not declared:
++        return None
++    dsh = shutil.which('dsh')
++    if not dsh:
++        # start() reports a missing dsh itself; do not mask that with a resolution failure.
++        return None
++    resolver = ('const [names, paths] = JSON.parse(process.argv[1]);'
++                'process.stdout.write(JSON.stringify(names.filter((name) => {'
++                'try { require.resolve(name, { paths }); return false } catch { return true } })));')
++    bases = [str(root), str(Path(dsh).resolve().parent.parent)]
++    try:
++        result = subprocess.run(['node', '-e', resolver, json.dumps([declared, bases])],
++                                capture_output=True, text=True, timeout=30)
++        missing = json.loads(result.stdout or '[]') if result.returncode == 0 else []
++    except (OSError, ValueError, subprocess.SubprocessError):
++        # An unusable resolver must not block a deployment that otherwise starts.
++        return None
++    if not missing:
++        return None
++    return (f'profile "{profile}" declares bundle(s) that are not installed: {", ".join(missing)}. '
++            f'DSH would compose an incomplete plugin tree and reject every turn of the agent; '
++            f'install them, or drop them from dsh.profile.bundles in {manifest}.')
++
++
++def stuck_tickets(profile):
++    """Return `(id, title)` for open Tickets whose newest assignment still runs after its worker stopped reporting.
++
++    Such a Ticket never finishes on its own and keeps occupying an Executor slot, so it must be closed by hand.
++    A `progress` report means the worker is alive, and is never selected.
++    """
++    database = Path.home() / '.dsh' / 'state' / profile / 'orchestrator.sqlite'
++    if not database.exists():
++        return []
++    try:
++        with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as connection:
++            rows = connection.execute('select value from ticket').fetchall()
++    except sqlite3.Error as error:
++        raise RuntimeError(f'cannot read {database}: {error}') from None
++    stuck = []
++    for (value,) in rows:
++        try:
++            ticket = json.loads(value)
++        except ValueError:
++            continue
++        if ticket.get('ended') or ticket.get('endedAt'):
++            continue
++        assignments = ticket.get('assignments') or []
++        if not assignments:
++            continue
++        newest = assignments[-1]
++        report = newest.get('report') or {}
++        # A worker that ended without a ready report leaves the Ticket pinned; one still running a step does not.
++        abandoned = (newest.get('state') == 'running' and report.get('state') in ('failed', 'waiting')) \
++            or (newest.get('endedAt') and report.get('state') != 'ready')
++        if abandoned:
++            stuck.append((ticket.get('id'), ticket.get('title') or ''))
++    return stuck
++
++
++def close_ticket(url, ticket_id):
++    """Close one Ticket through the management API, returning the decoded response."""
++    request = urllib.request.Request(f"{url.rstrip('/')}/orchestrator/api/tickets/{ticket_id}/stop", method='POST',
++                                     headers={'x-orchestrator-request': '1', 'content-type': 'application/json'})
++    with urllib.request.urlopen(request, timeout=30) as response:
++        return json.load(response)
++
++
++def cleanup(args):
++    """Close every stuck Ticket, the ones a failed or abandoned worker left occupying an Executor slot."""
++    if not runtime_up(state(args.url)):
++        raise RuntimeError('The orchestrator is not running; start it before closing Tickets.')
++    stuck = stuck_tickets(args.profile)
++    if not stuck:
++        print('No stuck Ticket found.')
++        return 0
++    for ticket_id, title in stuck:
++        if not ticket_id:
++            continue
++        close_ticket(args.url, ticket_id)
++        print(f'Closed: {title}')
++    print(f'Closed {len(stuck)} stuck Ticket(s).')
++    return 0
++
++
+ def start(args):
+     session = 'dsh-' + args.profile
+     pids = processes(args.profile)
+@@ -232,7 +334,7 @@
+ 
+ def main():
+     parser = argparse.ArgumentParser(description=__doc__)
+-    parser.add_argument('action', choices=['start', 'stop', 'restart', 'status'])
++    parser.add_argument('action', choices=['start', 'stop', 'restart', 'status', 'cleanup'])
+     parser.add_argument('--profile', default=os.environ.get('DSH_SUPERAGENT_PROFILE') or 'superagent',
+                         help='DSH profile that loads dsh-superagent; its tmux session is dsh-<profile>.')
+     parser.add_argument('--url', default=os.environ.get('DSH_SUPERAGENT_URL') or 'http://127.0.0.1:3082',
+@@ -258,6 +360,13 @@
+             return 0
+         if args.action == 'status':
+             return status(args)
++        if args.action == 'cleanup':
++            return cleanup(args)
++        if args.action in ('start', 'restart'):
++            # Validate before a restart stops anything, so an unloadable profile leaves the service untouched.
++            problem = bundles_problem(args.profile)
++            if problem:
++                raise RuntimeError(problem)
+         if args.action in ('stop', 'restart'):
+             # Only a stop keeps automatic recovery off; a restart whose stop timed out leaves it on.
+             stop(args, intentional=args.action == 'stop')

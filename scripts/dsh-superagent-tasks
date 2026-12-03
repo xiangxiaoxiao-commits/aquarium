@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+/**
+ * What the bot is working on right now, and what it finished recently.
+ *
+ *   ./scripts/dsh-superagent-tasks          # running tickets, then the last 10
+ *   ./scripts/dsh-superagent-tasks -n 20    # more history
+ *   ./scripts/dsh-superagent-tasks --all    # every ticket
+ *
+ * Reads the orchestrator store directly (read-only) and prints local time.
+ */
+import { DatabaseSync } from 'node:sqlite'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+const args = process.argv.slice(2)
+const all = args.includes('--all')
+const nArg = args.indexOf('-n')
+const limit = all ? Infinity : nArg >= 0 ? Number(args[nArg + 1]) || 10 : 10
+
+const db = new DatabaseSync(join(homedir(), '.dsh/state/superagent/orchestrator.sqlite'), { readOnly: true })
+const parse = s => { try { return JSON.parse(s) } catch { return null } }
+const pad = (s, n) => { s = String(s ?? ''); return [...s].length > n ? [...s].slice(0, n - 1).join('') + '…' : s.padEnd(n) }
+function ago(iso) {
+  if (!iso) return '—'
+  const ms = Date.now() - Date.parse(iso)
+  if (!Number.isFinite(ms)) return '—'
+  const m = Math.floor(ms / 60000)
+  if (m < 1) return '刚刚'
+  if (m < 60) return `${m} 分钟`
+  const h = Math.floor(m / 60)
+  return h < 24 ? `${h} 小时 ${m % 60} 分` : `${Math.floor(h / 24)} 天`
+}
+/** How long a ticket took: from creation to its end, or to now while it still runs. */
+function span(from, to) {
+  const ms = Date.parse(to ?? new Date().toISOString()) - Date.parse(from)
+  if (!Number.isFinite(ms) || ms < 0) return '—'
+  const m = Math.round(ms / 60000)
+  if (m < 1) return '<1 分钟'
+  if (m < 60) return `${m} 分钟`
+  const h = Math.floor(m / 60)
+  return h < 24 ? `${h} 小时 ${m % 60} 分` : `${Math.floor(h / 24)} 天 ${h % 24} 小时`
+}
+const clock = iso => { if (!iso) return '--:--'; const d = new Date(Date.parse(iso) + 8 * 3600e3); return d.toISOString().slice(11, 16) }
+const oneLine = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
+
+const tickets = db.prepare('select value from ticket').all().map(r => parse(r.value)).filter(Boolean)
+const decisions = new Map()
+for (const r of db.prepare('select value from decision').all()) { const d = parse(r.value); if (d) decisions.set(d.id, d) }
+
+const running = tickets.filter(t => !t.ended)
+const recent = tickets.filter(t => t.ended).sort((a, b) => String(b.ended.at).localeCompare(String(a.ended.at))).slice(0, limit)
+
+console.log(`\n服务: ${running.length ? '有任务在跑' : '空闲'} · 数据源 ${process.env.HOME}/.dsh/state/superagent/orchestrator.sqlite\n`)
+
+console.log(`━━ 正在处理 (${running.length}) ━━`)
+if (!running.length) console.log('  （没有正在跑的任务）')
+for (const t of running) {
+  const a = t.assignments?.at(-1)
+  console.log(`  [${clock(t.createdAt)}] ${oneLine(t.title, 50)}`)
+  console.log(`         已跑 ${span(t.createdAt)} · 状态 ${a?.state ?? '未启动'} · worker ${a?.state === 'running' ? '干活中' : '待命'}`)
+  if (a?.report) {
+    const state = a.report.state === 'progress' ? '进度' : a.report.state
+    console.log(`         worker ${clock(a.report.at)} 报(${state}): ${oneLine(a.report.summary, 110)}`)
+  }
+  if (t.undelivered?.length) console.log(`         ⚠ 有 ${t.undelivered.length} 条消息还没投给 worker`)
+  const waiting = t.inputs?.filter(i => i.kind === 'trigger' && i.readAt === null).length ?? 0
+  if (waiting) console.log(`         ⚠ 有 ${waiting} 条消息 worker 还没读`)
+}
+
+console.log(`\n━━ 最近 ${recent.length} 单 ━━`)
+for (const t of recent) {
+  const d = decisions.get(t.decisionId)
+  const how = t.ended?.by === 'executor' ? '完成' : t.ended?.by === 'human' ? '人工停止' : t.ended?.by ?? '结束'
+  const a = t.assignments?.at(-1)
+  console.log(`  [${clock(t.createdAt)}] ${pad(oneLine(t.title, 40), 40)} ${pad(how, 6)} 用时 ${pad(span(t.createdAt, t.ended?.at), 12)} 结束 ${clock(t.ended?.at)}`)
+  if (a?.report) console.log(`         最后汇报: ${oneLine(a.report.summary, 100)}`)
+  if (d?.kind === 'ignore' || d?.kind === 'unavailable') console.log(`         ⚠ 决策 ${d.kind}: ${oneLine(JSON.stringify(d.reason), 90)}`)
+}
+
+const open = tickets.filter(t => !t.ended).length
+const total = tickets.length
+console.log(`\n共 ${total} 单，未结束 ${open} 单。查看详情: ${process.env.DSH_SUPERAGENT_PANEL ?? '面板地址见部署配置'}\n`)
+db.close()

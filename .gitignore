@@ -1,0 +1,8 @@
+node_modules/
+lib/
+.artifacts/
+.env
+coverage/
+*.bak
+*.bak-*
+__pycache__/
