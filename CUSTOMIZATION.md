@@ -141,6 +141,23 @@ node scripts/ingest-knowledge-skills.mjs knowledge.md /tmp/prompts-baseline.json
 | `src/app/passes.ts` | 每十分钟调度一次 |
 | `tests/core-engine.spec.ts` | 过期结束与不额外发消息 |
 
+## 九、准入漏斗
+
+**背景**：实测 327 次决策里 314 次是丢弃，其中 `not_a_member` 占 105 次。这些人一直在群里 @ 机器人，但不在白名单里，消息就静默消失了。他们大概率以为机器人坏了，而运维那边看到的只有"机器人很少被叫到"。
+
+**改法**：`scripts/rice-fish-tasks` 加 `--blocked` 模式，直接读状态库，不经过服务：
+
+```bash
+./scripts/rice-fish-tasks --blocked      # 近 7 天
+./scripts/rice-fish-tasks --blocked 30   # 近 30 天
+```
+
+输出三块：决策总数与放行/丢弃比、按原因码分组的丢弃统计、被白名单挡住的人按次数排序。每行带上这个人最近发的一条消息，方便认出是谁、判断该不该放进来。
+
+实际跑近 7 天的数据：216 次决策，放行 13 次，`not_a_member` 75 次，涉及 9 个人，最多的一个被挡了 28 次，还有一条带着 @ 的请求。准入表和真实使用情况已经有偏差了。
+
+**不做成面板的原因**：这类数据看一次就够，看完要么加人进白名单、要么调整准入表，之后几个月不会再翻。为它加一个视图、一套接口和对应的测试不划算。CLI 够用，也方便放进定期巡检。
+
 ## 应用补丁
 
 补丁以改动前的版本为基准，路径带 `a/` `b/` 前缀：
@@ -172,6 +189,7 @@ git apply patches/customization.patch
 | `src/sources/github-trigger.ts` | 同上 |
 | `prompts/work.md` | 追加 Team 段与 checkpoint 要求 |
 | `scripts/rice-fish` | 运维 CLI 调整 |
+| `scripts/rice-fish-tasks` | 增加 `--blocked` 准入漏斗 |
 | `tests/core-engine.spec.ts` | 覆盖 checkpoint 生命周期 |
 
 其余文件和上游一致。

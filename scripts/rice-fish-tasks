@@ -2,9 +2,11 @@
 /**
  * What the bot is working on right now, and what it finished recently.
  *
- *   ./scripts/rice-fish-tasks          # running tickets, then the last 10
- *   ./scripts/rice-fish-tasks -n 20    # more history
- *   ./scripts/rice-fish-tasks --all    # every ticket
+ *   ./scripts/rice-fish-tasks              # running tickets, then the last 10
+ *   ./scripts/rice-fish-tasks -n 20        # more history
+ *   ./scripts/rice-fish-tasks --all        # every ticket
+ *   ./scripts/rice-fish-tasks --blocked    # why messages were dropped, last 7 days
+ *   ./scripts/rice-fish-tasks --blocked 30 # same, over 30 days
  *
  * Reads the orchestrator store directly (read-only) and prints local time.
  */
@@ -46,6 +48,69 @@ const oneLine = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n
 const tickets = db.prepare('select value from ticket').all().map(r => parse(r.value)).filter(Boolean)
 const decisions = new Map()
 for (const r of db.prepare('select value from decision').all()) { const d = parse(r.value); if (d) decisions.set(d.id, d) }
+
+/** How each drop reads to an operator; the code is what the gate recorded. */
+const CODES = {
+  said: '只是闲聊，没有要求', no_mention: '群里没 @ 机器人', not_a_member: '发送者不在白名单',
+  ignoredFromCard: '面板上手动忽略', not_human: '不是人发的', not_target: '不是发给它的',
+  filtered: '被来源过滤器挡掉', timeout: '研判超时', policyChanged: '配置刚改过',
+  routed: '已转到别的工单', other: '',
+}
+
+const blockedAt = args.indexOf('--blocked')
+if (blockedAt >= 0) {
+  const days = Number(args[blockedAt + 1]) || 7
+  const since = new Date(Date.now() - days * 86400e3).toISOString()
+  const recent = [...decisions.values()].filter(d => d.at >= since)
+  const ignored = recent.filter(d => d.kind === 'ignore')
+  const unavailable = recent.filter(d => d.kind === 'unavailable')
+
+  const byCode = new Map()
+  for (const d of ignored) {
+    const code = d.reason?.[0]?.code ?? 'other'
+    byCode.set(code, (byCode.get(code) ?? 0) + 1)
+  }
+
+  // Who the allow-list kept out: the one cause an operator can actually fix.
+  const triggers = new Map()
+  for (const r of db.prepare("select value from trigger where json_extract(value, '$.at') >= ?").all(since)) {
+    const t = parse(r.value); if (t) triggers.set(t.id, t)
+  }
+  const refused = new Map()
+  for (const d of ignored) {
+    if (d.reason?.[0]?.code !== 'not_a_member') continue
+    const t = triggers.get(d.triggerIds?.[0])
+    if (!t) continue
+    const item = refused.get(t.actor.id) ?? { count: 0, last: '', chats: new Set(), sample: '' }
+    item.count++
+    if (d.at > item.last) item.last = d.at
+    if (t.meta?.chatId) item.chats.add(t.meta.chatId)
+    if (!item.sample && t.text) item.sample = t.text
+    refused.set(t.actor.id, item)
+  }
+
+  console.log(`\n━━ 近 ${days} 天准入漏斗 ━━\n`)
+  console.log(`  决策 ${recent.length} 次：放行 ${recent.filter(d => d.kind === 'accept').length}`
+    + ` · 丢弃 ${ignored.length} · 研判失败 ${unavailable.length}`)
+  if (byCode.size) {
+    console.log('\n  丢弃原因：')
+    for (const [code, count] of [...byCode].sort((a, b) => b[1] - a[1])) {
+      console.log(`    ${pad(code, 18)} ${String(count).padStart(4)}  ${CODES[code] ?? ''}`)
+    }
+  }
+  if (refused.size) {
+    console.log(`\n  被白名单挡住的发送者（${refused.size} 人，按次数）：`)
+    for (const [id, item] of [...refused].sort((a, b) => b[1].count - a[1].count).slice(0, 10)) {
+      const where = item.chats.size ? ` · ${item.chats.size} 个会话` : ''
+      console.log(`    ${String(item.count).padStart(3)} 次  ${pad(id, 38)} 最近 ${ago(item.last)}${where}`)
+      if (item.sample) console.log(`             最近一条：「${oneLine(item.sample, 60)}」`)
+    }
+    console.log('\n  这些人一直 @ 但进不来。确认要放进来的话，把他们加进部署的白名单。')
+  }
+  console.log('')
+  db.close()
+  process.exit(0)
+}
 
 const running = tickets.filter(t => !t.ended)
 const recent = tickets.filter(t => t.ended).sort((a, b) => String(b.ended.at).localeCompare(String(a.ended.at))).slice(0, limit)
