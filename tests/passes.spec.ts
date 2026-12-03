@@ -9,8 +9,9 @@ function passes(closing = () => false) {
   const engine = { receive: vi.fn(() => 'stored' as const), evaluateDue: vi.fn() }
   const effects = { kick: vi.fn(), idle: vi.fn(async () => {}) }
   const nudgeStalled = vi.fn()
-  const value = new Passes({ engine, effects, health, lifetime: new AbortController().signal, configured: () => true, closing, nudgeStalled })
-  return { passes: value, engine, effects, health, nudgeStalled }
+  const reapStale = vi.fn()
+  const value = new Passes({ engine, effects, health, lifetime: new AbortController().signal, configured: () => true, closing, nudgeStalled, reapStale })
+  return { passes: value, engine, effects, health, nudgeStalled, reapStale }
 }
 const trigger = { id: 't1', source: 'feishu', threads: [{ source: 'feishu', id: 'oc_1:om_1' }], actor: { source: 'feishu', id: 'ou_a' }, human: true,
   at: '2026-10-01T00:00:00.000Z', text: 'hi', meta: {} } as Trigger

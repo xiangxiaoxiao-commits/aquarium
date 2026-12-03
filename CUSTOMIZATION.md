@@ -114,6 +114,33 @@ node scripts/ingest-knowledge-skills.mjs knowledge.md /tmp/prompts-baseline.json
 | `prompts/work.md` | worker 写入时机 |
 | `tests/core-engine.spec.ts` | 跨 Assignment 保留、无 checkpoint 不覆盖 |
 
+## 八、长尾工单回收
+
+**原行为**：工单只有两个出口——人叫停，或者工作自然结束。worker 报完 idle 之后工单就一直开着，没有超时机制。
+
+实测：最长一单开了 10114 分钟（7 天），另有 8515、8099 分钟的两单。这些实际上已经没人管了，但和正在进行的工单混在同一个列表里，让列表失去意义。
+
+**改法**：每 10 分钟扫一次，同时满足四个条件的工单自动结束为 `dropped`：
+
+- 没有运行中的 Assignment
+- 没有等待人回答的问题
+- 不是 `blocked` / `failed` 等人处理的状态
+- 距最后一次变更超过 14 天
+
+结束方式与 worker 自己报 `dropped` 一致：不发消息，工单线程上后续有人说话仍然可以唤醒它。原因记为 `stale`，在面板上能看到。
+
+阈值 14 天写在 `src/app/runtime.ts` 的 `STALE_MS`。取这个数是因为它要长过一个人正常的中断周期，又不至于让"打开工单列表"变成没有意义的事。
+
+涉及文件：
+
+| 文件 | 改动 |
+|---|---|
+| `src/core/tickets.ts` | `expire`，以 dropped 结束并记原因 |
+| `src/core/engine.ts` | `expireTicket` |
+| `src/app/runtime.ts` | `reapStale` 判定 |
+| `src/app/passes.ts` | 每十分钟调度一次 |
+| `tests/core-engine.spec.ts` | 过期结束与不额外发消息 |
+
 ## 应用补丁
 
 补丁以改动前的版本为基准，路径带 `a/` `b/` 前缀：
@@ -132,8 +159,10 @@ git apply patches/customization.patch
 | `src/core/evals.ts` | 新增静默回执 |
 | `src/core/model.ts` | `Ticket.checkpoint` 字段 |
 | `src/core/assignments.ts` | 报告落 checkpoint |
-| `src/app/runtime.ts` | 新增 nudgeStalled |
-| `src/app/passes.ts` | 调度 nudge 检查 |
+| `src/core/tickets.ts` | `expire`，按 dropped 结束陈旧工单 |
+| `src/core/engine.ts` | `expireTicket` |
+| `src/app/runtime.ts` | 新增 nudgeStalled、reapStale |
+| `src/app/passes.ts` | 调度 nudge 与回收检查 |
 | `src/app/source-context.ts` | 暴露 stopTicket |
 | `src/app/tools/executor.ts` | 报告工具加 checkpoint 参数 |
 | `src/executor/harness.ts` | 新一轮注入 checkpoint |

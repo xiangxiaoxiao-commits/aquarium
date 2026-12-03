@@ -158,6 +158,8 @@ export class Engine {
    * @throws UserError when the ticket is unknown.
    */
   stopTicket(ticketId: string, reason?: string): Ticket { return this.repo.atomic(() => this.tickets.stop(ticketId, reason)) }
+  /** Ends a ticket left untouched for too long, with the reason the caller gives; see `Tickets.expire`. */
+  expireTicket(ticketId: string, reason: string): Ticket { return this.repo.atomic(() => this.tickets.expire(ticketId, reason)) }
   /**
    * A person retries a ticket whose worker reported failed or blocked (or whose input delivery failed): the stalled
    * Assignment ends and a new one starts under the same Mandate.

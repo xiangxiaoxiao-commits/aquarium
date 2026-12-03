@@ -13,7 +13,7 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { lockSync } from 'proper-lockfile'
-import { Engine, key, reasonText, runningAssignment, type EngineForSettings, type ReceiveResult, type Ticket, type Trigger } from '../core/index.ts'
+import { Engine, key, reasonText, runningAssignment, waitsForPerson, type EngineForSettings, type ReceiveResult, type Ticket, type Trigger } from '../core/index.ts'
 import { allowedSender, settingsPolicy } from '../policy.ts'
 import { SourceRegistry } from '../sources/registry.ts'
 import { Commands } from '../infra/commands.ts'
@@ -52,6 +52,11 @@ declare module '@deepseek-ai/cordis' { interface Context { orchestrator: SourceH
 const now = (): string => new Date().toISOString()
 /** How long a running worker may stay quiet, with a message waiting on it, before it says it is still going. */
 const QUIET_MS = 5 * 60_000
+/**
+ * How long a ticket may sit with no work running and nobody waiting on it before it is dropped. Two weeks is long enough
+ * that a real pause in a person's attention does not lose the work, and short enough that the open list still means something.
+ */
+const STALE_MS = 14 * 86_400_000
 
 /**
  * Composition root of rice-fish that connects `Store`, `Setup`, `Engine`, `SourceRegistry`, `Effects`, `Outbox`, `Passes`, `Sessions`, `Settings`, `Prompts`, `HarnessExecutor`, and `MasterAssessor`.
@@ -158,6 +163,7 @@ export class Runtime extends Service implements SourceHost {
       const evaluateDue = () => { engine.evaluateDue(); evals.set(evalsHealth(store)) }
       const passes = this.passes = new Passes({ engine: { receive: trigger => engine.receive(trigger), evaluateDue }, effects,
         nudgeStalled: () => { this.nudgeStalled() },
+        reapStale: () => { this.reapStale() },
         health: this.runtimeHealth, lifetime: this.lifetime, configured: () => setup.configured(), closing: () => this.closing() })
       this.sourceDeps = { store, engine, outbox, commands, sources, get ready() { return runtime.ready },
         get deployment() { return setup.deployment }, configured: () => setup.configured(),
@@ -214,6 +220,18 @@ export class Runtime extends Service implements SourceHost {
       const latest = assignment.report?.summary?.trim() ?? ''
       this.outbox.send({ id: key('nudge', ticket.id, assignment.id, String(waiting.length)), channel, kind: 'reply',
         text: `还在做，已经 ${minutes} 分钟了。${latest ? `目前：${latest.slice(0, 80)} ` : ''}你刚发的我看到了，做完一起回。` })
+    }
+  }
+  /**
+   * Drops tickets nothing has touched for weeks. A ticket whose worker went idle and that nobody asked about since is not
+   * work in progress, and leaving it open makes the open list say less than it should. Running work, a question waiting for
+   * a person, and a worker that reported blocked or failed all hold the ticket open.
+   */
+  reapStale(): void {
+    for (const ticket of this.store.tickets.open()) {
+      if (runningAssignment(ticket) || ticket.attention || waitsForPerson(ticket)) continue
+      if (Date.now() - Date.parse(ticket.updatedAt) < STALE_MS) continue
+      this.engine.expireTicket(ticket.id, 'stale')
     }
   }
   idle(): Promise<void> { return this.passes.idle() }

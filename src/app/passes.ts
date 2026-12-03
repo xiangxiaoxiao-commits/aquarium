@@ -12,11 +12,15 @@ export interface PassesHost {
   closing(): boolean
   /** Lets a worker that has gone quiet say it is still going, while someone is waiting on it. */
   nudgeStalled(): void
+  /** Drops tickets nothing has touched for weeks. */
+  reapStale(): void
 }
 
 const now = (): string => new Date().toISOString()
 /** How often a pass asks whether a quiet worker owes someone an answer, in milliseconds: a pass itself runs every two seconds. */
 const NUDGE_MS = 30_000
+/** How often a pass looks for tickets that have gone stale, in milliseconds: a pass itself runs every two seconds. */
+const REAP_MS = 600_000
 
 /**
  * Schedules and serializes orchestration passes that kick due `Effects` and advance `Engine` evaluations.
@@ -29,6 +33,7 @@ export class Passes {
   private pumping?: Promise<void>
   private pumpAgain?: Promise<void>
   private nudgedAt = 0
+  private reapedAt = 0
   constructor(private readonly host: PassesHost) {}
   start(): void { if (!this.stopped) this.timer = setInterval(() => { this.request() }, 2000) }
   stop(): Promise<unknown> {
@@ -72,5 +77,7 @@ export class Passes {
     this.host.engine.evaluateDue()
     // A worker that has gone quiet while someone waits on it owes that person a word, checked at most every half minute.
     if (Date.now() - this.nudgedAt >= NUDGE_MS) { this.nudgedAt = Date.now(); this.host.nudgeStalled() }
+    // A ticket nobody has touched for weeks is dropped, looked at every ten minutes rather than every pass.
+    if (Date.now() - this.reapedAt >= REAP_MS) { this.reapedAt = Date.now(); this.host.reapStale() }
   }
 }

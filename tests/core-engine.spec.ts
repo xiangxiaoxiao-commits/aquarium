@@ -550,6 +550,16 @@ describe('follow-up owners', () => {
     expect(h.repo.tickets.get(ticketId)!.checkpoint!.text).toContain('schema migrated')
     expect(h.repo.tickets.get(ticketId)!.checkpoint!.assignmentId).toBe(first)
   })
+  it('drops a ticket that expired, recording why and leaving its thread able to resume it', () => {
+    const h = harness()
+    const ticketId = accepted(h).ticketId!
+    const queued = h.outbox.length
+    h.engine.expireTicket(ticketId, 'stale')
+    const ticket = h.repo.tickets.get(ticketId)!
+    expect(ticket.ended).toMatchObject({ by: 'executor', outcome: 'dropped', reason: 'stale' })
+    // Nothing goes out: a stale ticket ends the way a worker's dropped report ends one.
+    expect(h.outbox.length).toBe(queued)
+  })
   it('keeps a ticket open after its pull request merged while its worker is on a person\'s message it took up after its last report',
     () => {
     for (const taken of [true, false]) {

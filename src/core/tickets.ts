@@ -162,6 +162,15 @@ export class Tickets extends EnginePart {
     return this.require(ticketId)
   }
   /**
+   * Ends a ticket nothing has touched for too long, as dropped: the work stopped without anyone asking for it, so the end
+   * sends no message, and a later message on its threads still resumes it.
+   * @throws UserError when the ticket is unknown.
+   */
+  expire(ticketId: string, reason: string): Ticket {
+    this.end(ticketId, 'executor', 'dropped', this.now(), reason)
+    return this.require(ticketId)
+  }
+  /**
    * Ends the stalled assignment of a retryable open ticket (`failed`, `blocked`, or failed input delivery) and starts a new one.
    * @throws UserError when the ticket is unknown or not retryable.
    */
