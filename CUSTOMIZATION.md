@@ -176,6 +176,10 @@ node scripts/ingest-knowledge-skills.mjs knowledge.md /tmp/prompts-baseline.json
 
 ## 升级到新的包名
 
+换包名要过两关，都有同样的坏特性：**外表正常，只有消息静默丢失**。
+
+### 第一关：生成的 worker 文件
+
 `worker-bin/` 下的 shim 和 `worker-gitconfig` 每次启动都会重写，文件头带一行 `# Written by <包名> on every start; edits are lost.`。setup 只认当前包名和三个历史名（`dsh-tag`、`dsh-go`、`dsh-freelancer`），其它一律当外来文件，拒绝启动。
 
 换包名后第一次启动会看到：
@@ -184,7 +188,7 @@ node scripts/ingest-knowledge-skills.mjs knowledge.md /tmp/prompts-baseline.json
 worker-bin/gh was not written by aquarium; move it, or choose another state directory.
 ```
 
-这时候整个 runtime 是停的——端口还在监听，但 setup 没通过，所有 Source 都不工作，消息一条也进不来。面板上的表现只是"没反应"，很容易误判成网络问题。
+这时候整个 runtime 是停的——端口还在监听，但 setup 没通过，所有 Source 都不工作。
 
 处理办法是删掉这两个生成物再重启：
 
@@ -192,7 +196,42 @@ worker-bin/gh was not written by aquarium; move it, or choose another state dire
 rm -rf "$STATE_DIR/worker-bin"/* "$STATE_DIR/worker-gitconfig"
 ```
 
-都是启动时重写的纯生成物，不含状态，删了不影响工单和会话。删完重启，setup 会重新写一遍，文件头换成新包名。
+都是启动时重写的纯生成物，不含状态，删了不影响工单和会话。
+
+### 第二关：已有 Session 记的 preset id
+
+Session 会记住创建它的 agent preset（`dsh-superagent-router` 这种带包名的 id）。改名后 id 对不上，恢复失败：
+
+```
+aquarium (aquarium): RemoteError: resume failed for session "orchestrator-...":
+  RemoteError: Unknown agent preset: dsh-superagent-router
+aquarium-feishu (aquarium/feishu-watch): pending (waiting for service: orchestrator)
+```
+
+注意后一行：Source 只是"等 orchestrator"，看起来像加载顺序问题，实际是 orchestrator 没起来。这时候消息一条都进不来，进程和端口却完全正常。
+
+dsh 没有改已有 Session preset 的接口，重建 Session 又会丢历史，所以直接改状态文件：
+
+```bash
+cd ~/.dsh/storages/session_projcache/sessions
+cp -a . /tmp/sessions-bak-$(date +%H%M%S)
+sed -i 's/"val": "dsh-superagent-router"/"val": "aquarium-router"/g' *.json
+sed -i 's/"val": "dsh-superagent-worker"/"val": "aquarium-worker"/g' *.json
+```
+
+改完重启。Session 标题里的旧包名无所谓，不影响功能。
+
+### 怎么确认这次真的好了
+
+看飞书的轮询游标，这是唯一可靠的判据：
+
+```bash
+# 启动后应该跳到当前时间，之后有新消息才推进
+sqlite3 "$STATE_DIR/orchestrator.sqlite" \
+  "select key, value from kv where key like 'feishu-history:%'"
+```
+
+停在旧时间说明 Source 没在轮询。进程、端口、日志都看不出来这个。
 
 ## 应用补丁
 
