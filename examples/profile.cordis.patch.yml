@@ -7,10 +7,9 @@
 - id: aquarium
   config:
     stateDir: <absolute path, for example /home/me/.dsh/state/superagent>
-# Both Sources start disabled in the bundle; enable the one this deployment uses.
-# Feishu: after enabling, set the bot's lark-cli on the Feishu Source.
-# - id: aquarium-feishu
-#   disabled: false
-# GitHub: after enabling, set the repository and the agent account's gh CLI.
+# GitHub starts disabled in the bundle; enable it and set the repository and the agent account's gh CLI.
 # - id: aquarium-github
+#   disabled: false
+# Feishu starts enabled; give it a bot CLI on the Source. A profile that does not use it can turn it off instead.
+# - id: aquarium-feishu
 #   disabled: false

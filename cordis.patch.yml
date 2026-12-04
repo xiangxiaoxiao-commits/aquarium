@@ -4,15 +4,13 @@
 - insert:
     - id: aquarium
       name: aquarium
-    # Both Sources start disabled: the bundle connects to nothing until a profile turns one on. This deployment takes work
-    # from Feishu, so GitHub stays off; a deployment that uses a code platform turns it on in the profile instead.
+    # GitHub stays off: this deployment takes work from Feishu. A profile that uses a code platform turns it on instead.
     - id: aquarium-github
       name: aquarium/github-watch
       disabled: true
-    # Requires configuring a bot CLI after enabling; see docs/006-deployment.md.
+    # Enabled by default, like upstream: the Source stays quiet until a profile gives it a bot CLI.
     - id: aquarium-feishu
       name: aquarium/feishu-watch
-      disabled: true
     # The agent preset of every Executor Session (WORKER_PRESET in src/app/sessions.ts); the main Session has its own, below.
     # It is DSH's `standard` preset with only what a worker needs, and a shell whose foreground command moves to a background job
     # after 5 seconds, so a long command does not hold back a person's message, which the Session takes at its next step. Left
