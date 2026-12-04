@@ -158,6 +158,22 @@ node scripts/ingest-knowledge-skills.mjs knowledge.md /tmp/prompts-baseline.json
 
 **不做成面板的原因**：这类数据看一次就够，看完要么加人进白名单、要么调整准入表，之后几个月不会再翻。为它加一个视图、一套接口和对应的测试不划算。CLI 够用，也方便放进定期巡检。
 
+## 十、默认不连代码平台
+
+**现状**：bundle 原来默认启用 GitHub Source。这个部署只用飞书，但 GitHub 那块每次启动都会加载，日志里固定留一行 `pending (waiting for service: orchestrator)`。它一条触发都没产生过（537 条全部来自飞书），但每次动 Source 接口都要同步改它，测试也得跟着跑。
+
+**改法**：bundle 层把 `rice-fish-github` 也设成 `disabled: true`，和飞书对齐——开箱什么都不连，要用哪个在 profile 里显式打开。示例配置里给出了两边的启用写法。
+
+**为什么不直接删**：删 901 行是可逆的，git 里有历史。但以后再接 GitLab 或别的代码平台，得从零写一个 Source。隔离的成本是一行配置，删除的成本是重写。等确定不要了再删，不急于这一时。
+
+真要彻底移除时的范围：
+
+- `src/sources/github.ts`、`github-trigger.ts`、`github-read.ts`、`github-pull.ts`、`github-channel.ts` 五个文件
+- `src/app/` 里引用 PR 读取和 PR 认领的代码
+- `deployment.ts` 的 github 配置段与校验
+- `tests/` 下对应的 spec 文件
+- bundle 配置里的 `rice-fish-github` 条目
+
 ## 应用补丁
 
 补丁以改动前的版本为基准，路径带 `a/` `b/` 前缀：

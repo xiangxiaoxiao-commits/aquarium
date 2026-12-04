@@ -54,6 +54,7 @@ dispatch 层写不了代码这件事写在 `cordis.patch.yml` 里，不是靠提
 | 断点续做 | 多轮续接时上下文被压缩，前面的结论丢失 |
 | 陈单回收 | 没人管的工单一直开着，列表里分不出哪些还在做 |
 | 准入漏斗 | 有人一直 @ 但不在白名单，消息静默消失 |
+| 默认只连飞书 | 不用的代码平台 Source 每次启动都加载，日志里挂着 pending |
 | 组队规则 | 跨文件的活没人复核 |
 
 每条的原行为、改法和取舍见 [CUSTOMIZATION.md](CUSTOMIZATION.md)，完整差异在 `patches/customization.patch`。

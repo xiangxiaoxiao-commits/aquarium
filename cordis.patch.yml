@@ -4,9 +4,12 @@
 - insert:
     - id: rice-fish
       name: rice-fish
+    # Both Sources start disabled: the bundle connects to nothing until a profile turns one on. This deployment takes work
+    # from Feishu, so GitHub stays off; a deployment that uses a code platform turns it on in the profile instead.
     - id: rice-fish-github
       name: rice-fish/github-watch
-    # Optional Feishu Source; requires configuring a bot CLI after enabling.
+      disabled: true
+    # Requires configuring a bot CLI after enabling; see docs/006-deployment.md.
     - id: rice-fish-feishu
       name: rice-fish/feishu-watch
       disabled: true
