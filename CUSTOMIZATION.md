@@ -221,6 +221,8 @@ sed -i 's/"val": "dsh-superagent-worker"/"val": "aquarium-worker"/g' *.json
 
 改完重启。Session 标题里的旧包名无所谓，不影响功能。
 
+**顺序很重要**：先停服务再改，改完立刻确认值变了，然后启动。服务在跑时改，运行中的进程会在某个时刻把内存里的旧值写回磁盘，改动静默失效，症状和没改一样。笔者就因此复发过一次：第一次改完正常跑了四小时，一次重启后旧值又回来了。
+
 ### 第三关：外部脚本读的环境变量
 
 工单环境变量的前缀跟着包名走，改名后从 `DSH_SUPERAGENT_DIR` 变成 `AQUARIUM_DIR`（`NAME`、`TICKET` 同理）。部署方自己的 `executor.prepare` 脚本、worktree 工具、skill 常常读的是旧名字。

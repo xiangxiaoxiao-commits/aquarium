@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Engine, MemoryRepositories, UserError, followupOwners, key, runningAssignment, ticketOutcome, ticketStage,
   waitsForPerson } from '../src/core/index.ts'
 import type { Assessor, Assignment, Candidate, EngineOptions, Executor, OutboundMessage, Outcome, Policy, Ticket, Trigger } from '../src/core/index.ts'
+import { startFailedNotice } from '../src/executor/harness.ts'
 
 const member = { source: 'chat', id: 'alice' }
 const guest = { source: 'chat', id: 'guest' }
@@ -1694,5 +1695,17 @@ describe('a guest cannot borrow the operator write authority', () => {
     h.engine.receive(trigger('2')); h.pump()
     expect(h.repo.tickets.get(decision.ticketId!)!.inputs.length).toBe(before + 1)
     expect(h.repo.triggers.disposition('2')?.fanout).toEqual([decision.ticketId])
+  })
+})
+
+describe('a ticket that could not start', () => {
+  it('says why in the person\'s words and what reply resumes it, so silence is never the answer', () => {
+    const text = startFailedNotice('The prepare command failed: ERROR: DSH_SUPERAGENT_DIR is not set')
+    expect(text).toContain('DSH_SUPERAGENT_DIR is not set')
+    expect(text).toContain('回复任意内容我会重试')
+  })
+  it('keeps a long failure to one readable line', () => {
+    const text = startFailedNotice(`${'x'.repeat(500)}\n\nsecond paragraph`)
+    expect(text.split('\n\n')[0]!.length).toBeLessThan(320)
   })
 })

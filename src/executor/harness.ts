@@ -40,6 +40,12 @@ export const workerSessionId = (ticketId: string): string => `worker-${ticketId}
 export const ticketOfSession = (sessionId: string): string | undefined => sessionId.startsWith('worker-') ? sessionId.slice('worker-'.length) : undefined
 /** Maximum runtime for a workspace prepare command. */
 const PREPARE_TIMEOUT_MS = 10 * 60_000
+/**
+ * What a person reads when a ticket could not start: why, and what to send to start it again. A failed ticket waits for a
+ * person, so a reply is the whole recovery step, and saying so is the difference between a retry and a silence.
+ */
+export const startFailedNotice = (summary: string): string =>
+  `这个工单没能启动：${summary.replace(/\s+/g, ' ').trim().slice(0, 300)}\n\n回复任意内容我会重试；想放弃就回复「停」。`
 /** Maximum transient retry attempts for a launch or worker turn, and the initial backoff before resuming a turn. */
 const TRANSIENT_TRIES = 3, TRANSIENT_BACKOFF_MS = 15_000
 /** How long a worker's background work may run on after its turn ended before it is stopped and the worker reported waiting. */
@@ -93,6 +99,11 @@ export interface ExecutorHost {
   sourceLink(trigger: Trigger, signal?: AbortSignal): Promise<{ source_url?: string; source_url_read?: string }>
   /** Stored Trigger of the message `trigger` replies to, when it replies to one. */
   repliedTo(trigger: Trigger): Trigger | undefined
+  /**
+   * Tells the person who asked that a ticket could not start, and what reply resumes it. The main Session hears of the
+   * failure too, but it may stay silent, and a person who sees nothing assumes the request was ignored.
+   */
+  notify?(ticketId: string, notice: { id: string; text: string }): void
 }
 /** Looks up a ticket's origin trigger in Store. */
 export const sourceTrigger = (host: { store: Pick<Store, 'triggers'> }, ticket: Ticket): Trigger | undefined =>
@@ -445,10 +456,14 @@ export class HarnessExecutor implements Executor {
   }
   /** Records a `failed` report on the ticket and relays the failure to the main Session in one transaction. */
   private failed(ticketId: string, summary: string): void {
+    const assignment = this.host.store.tickets.get(ticketId)?.assignments.at(-1)
     this.host.store.atomic(() => {
       const updated = this.host.engine.report(ticketId, { state: 'failed', summary })
       this.relay(resultRelay(updated, 'failed', summary))
     })
+    // The relay above reaches the main Session, which may decide to say nothing; the person who asked is told directly so
+    // that a ticket which never started does not look like a request nobody read.
+    this.host.notify?.(ticketId, { id: `start-failed:${ticketId}:${assignment?.id ?? ''}`, text: startFailedNotice(summary) })
   }
   private relay({ id, text }: { id: string; text: string }): void { this.host.sessions.relay(id, text) }
   private async launch(ticket: Ticket, assignment: Assignment): Promise<void> {
