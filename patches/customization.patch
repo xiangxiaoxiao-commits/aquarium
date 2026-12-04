@@ -5,7 +5,7 @@
  /** How many times in a row an expired Eval queues its Triggers again before it is recorded unavailable. */
  const REQUEUES = 2
 +/** Whether a Decision that ends without a ticket answers the person who asked; `off` silences both receipts. */
-+const receiptsOn = (): boolean => process.env.RICE_FISH_SILENT_RECEIPTS !== 'off'
++const receiptsOn = (): boolean => process.env.AQUARIUM_SILENT_RECEIPTS !== 'off'
  
  /**
   * Evals runs the Evals of Threads: it batches a Thread's queued Triggers into one Eval, takes its strength, actor, and basis
@@ -94,14 +94,14 @@
  import { SourceRegistry } from '../sources/registry.ts'
  import { Commands } from '../infra/commands.ts'
 @@ -50,6 +50,8 @@
- // Source plugins interact with rice-fish exclusively through the `SourceHost` service interface.
+ // Source plugins interact with aquarium exclusively through the `SourceHost` service interface.
  declare module '@deepseek-ai/cordis' { interface Context { orchestrator: SourceHost } }
  const now = (): string => new Date().toISOString()
 +/** How long a running worker may stay quiet, with a message waiting on it, before it says it is still going. */
 +const QUIET_MS = 5 * 60_000
  
  /**
-  * Composition root of rice-fish that connects `Store`, `Setup`, `Engine`, `SourceRegistry`, `Effects`, `Outbox`, `Passes`, `Sessions`, `Settings`, `Prompts`, `HarnessExecutor`, and `MasterAssessor`.
+  * Composition root of aquarium that connects `Store`, `Setup`, `Engine`, `SourceRegistry`, `Effects`, `Outbox`, `Passes`, `Sessions`, `Settings`, `Prompts`, `HarnessExecutor`, and `MasterAssessor`.
 @@ -155,6 +157,7 @@
        const evals = board.claim('evals', { state: 'ready', detail: 'No unavailable Eval in the last hour' })
        const evaluateDue = () => { engine.evaluateDue(); evals.set(evalsHealth(store)) }
@@ -190,7 +190,7 @@
      // Stopping mid-stream aborts before advancing the cursor so unread items are retried.
      if (stopped(ctx, round)) throw new Error('The GitHub Source stopped during the poll')
 -    if (sameName(item.user.login, login)) continue
-+    if (sameName(item.user.login, login) && /<!-- rice-fish:|This is by an automated agent, not a human./.test(item.body ?? "")) continue
++    if (sameName(item.user.login, login) && /<!-- aquarium:|This is by an automated agent, not a human./.test(item.body ?? "")) continue
      if (id === 'issues') {
        const issue = IssueSchema.safeParse(item)
        const pr = issue.success && !!issue.data.pull_request
@@ -208,7 +208,7 @@
        const timestamp = Date.parse(comment.updated_at ?? comment.submitted_at ?? comment.created_at ?? '')
        if (!Number.isFinite(timestamp) || timestamp < Date.parse(since)) continue
 -      if (sameName(comment.user.login, login)) continue
-+      if (sameName(comment.user.login, login) && /<!-- rice-fish:|This is by an automated agent, not a human./.test(comment.body ?? "")) continue
++      if (sameName(comment.user.login, login) && /<!-- aquarium:|This is by an automated agent, not a human./.test(comment.body ?? "")) continue
        // A review decision without a body still reaches the ticket: a worker may be waiting for that approval.
        const trigger = commentTrigger(comment, ref, kind, login)
        if (trigger.text) await ctx.receive(trigger)
@@ -221,7 +221,7 @@
 -const author = (user: { login: string; type?: string }, agent: string) =>
 -  ({ actor: { source: SOURCE, id: user.login }, human: isHumanLogin(user) && !sameName(user.login, agent) })
 +const author = (user: { login: string; type?: string }, agent: string, body?: string | null) =>
-+  ({ actor: { source: SOURCE, id: user.login }, human: isHumanLogin(user) && !(sameName(user.login, agent) && /<!-- rice-fish:|This is by an automated agent, not a human./.test(body ?? "")) })
++  ({ actor: { source: SOURCE, id: user.login }, human: isHumanLogin(user) && !(sameName(user.login, agent) && /<!-- aquarium:|This is by an automated agent, not a human./.test(body ?? "")) })
  /** Builds a trigger for a comment or review; text is empty for a bodyless comment or a `COMMENTED` review without a body. */
  export function commentTrigger(comment: GithubComment, ref: PullRef, kind: 'conversation' | 'inline' | 'review', agent: string): Trigger {
    const at = comment.updated_at ?? comment.submitted_at ?? comment.created_at ?? new Date().toISOString()
@@ -264,8 +264,8 @@
 +The reviewer reads the diff and runs the checks itself; restating the Lead summary is not a review, and a passing claim without its own evidence is not acceptance.
 +Keep the team minimal: one reviewer for a localized change, add an investigator only when locating the code is itself uncertain.
 +A single-file edit with a passing check needs no teammate.
---- a/scripts/rice-fish
-+++ b/scripts/rice-fish
+--- a/scripts/aquarium
++++ b/scripts/aquarium
 @@ -15,6 +15,7 @@
  import shlex
  import shutil
@@ -388,9 +388,9 @@
      parser = argparse.ArgumentParser(description=__doc__)
 -    parser.add_argument('action', choices=['start', 'stop', 'restart', 'status'])
 +    parser.add_argument('action', choices=['start', 'stop', 'restart', 'status', 'cleanup'])
-     parser.add_argument('--profile', default=os.environ.get('RICE_FISH_PROFILE') or 'superagent',
-                         help='DSH profile that loads rice-fish; its tmux session is dsh-<profile>.')
-     parser.add_argument('--url', default=os.environ.get('RICE_FISH_URL') or 'http://127.0.0.1:3082',
+     parser.add_argument('--profile', default=os.environ.get('AQUARIUM_PROFILE') or 'superagent',
+                         help='DSH profile that loads aquarium; its tmux session is dsh-<profile>.')
+     parser.add_argument('--url', default=os.environ.get('AQUARIUM_URL') or 'http://127.0.0.1:3082',
 @@ -258,6 +360,13 @@
              return 0
          if args.action == 'status':

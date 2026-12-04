@@ -18,7 +18,7 @@ const stronger = (a: Strength, b: Strength): Strength => a === 'explicit' || b =
 /** How many times in a row an expired Eval queues its Triggers again before it is recorded unavailable. */
 const REQUEUES = 2
 /** Whether a Decision that ends without a ticket answers the person who asked; `off` silences both receipts. */
-const receiptsOn = (): boolean => process.env.RICE_FISH_SILENT_RECEIPTS !== 'off'
+const receiptsOn = (): boolean => process.env.AQUARIUM_SILENT_RECEIPTS !== 'off'
 
 /**
  * Evals runs the Evals of Threads: it batches a Thread's queued Triggers into one Eval, takes its strength, actor, and basis

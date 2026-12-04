@@ -4,13 +4,13 @@
   config:
     host: 127.0.0.1
     port: 3082
-- id: rice-fish
+- id: aquarium
   config:
     stateDir: <absolute path, for example /home/me/.dsh/state/superagent>
 # Both Sources start disabled in the bundle; enable the one this deployment uses.
 # Feishu: after enabling, set the bot's lark-cli on the Feishu Source.
-# - id: rice-fish-feishu
+# - id: aquarium-feishu
 #   disabled: false
 # GitHub: after enabling, set the repository and the agent account's gh CLI.
-# - id: rice-fish-github
+# - id: aquarium-github
 #   disabled: false

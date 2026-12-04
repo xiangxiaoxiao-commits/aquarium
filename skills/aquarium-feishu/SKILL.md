@@ -1,5 +1,5 @@
 ---
-name: rice-fish-feishu
+name: aquarium-feishu
 description: Read Feishu messages, threads, nested forwards, attachments and documents using the bot identity.
 ---
 

@@ -21,7 +21,7 @@
 
 消息 id 由 Trigger 派生（`key('receipt', trigger.id)`），所以重试不会重复发。
 
-开关：`RICE_FISH_SILENT_RECEIPTS=off` 恢复上游的完全静默行为。
+开关：`AQUARIUM_SILENT_RECEIPTS=off` 恢复上游的完全静默行为。
 
 ## 二、长任务的"还在跑"提示
 
@@ -51,7 +51,7 @@
 
 标记有两个，任一命中即视为 agent 自己产生的文本：
 
-- `<!-- rice-fish:` —— 机器可读的注释标记
+- `<!-- aquarium:` —— 机器可读的注释标记
 - `This is by an automated agent, not a human.` —— 提示词要求每条 GitHub 发言都带的首行
 
 这样人工用同一账号发的消息能正常进入闸门，agent 自己的发言仍然被过滤。
@@ -145,11 +145,11 @@ node scripts/ingest-knowledge-skills.mjs knowledge.md /tmp/prompts-baseline.json
 
 **背景**：实测 327 次决策里 314 次是丢弃，其中 `not_a_member` 占 105 次。这些人一直在群里 @ 机器人，但不在白名单里，消息就静默消失了。他们大概率以为机器人坏了，而运维那边看到的只有"机器人很少被叫到"。
 
-**改法**：`scripts/rice-fish-tasks` 加 `--blocked` 模式，直接读状态库，不经过服务：
+**改法**：`scripts/aquarium-tasks` 加 `--blocked` 模式，直接读状态库，不经过服务：
 
 ```bash
-./scripts/rice-fish-tasks --blocked      # 近 7 天
-./scripts/rice-fish-tasks --blocked 30   # 近 30 天
+./scripts/aquarium-tasks --blocked      # 近 7 天
+./scripts/aquarium-tasks --blocked 30   # 近 30 天
 ```
 
 输出三块：决策总数与放行/丢弃比、按原因码分组的丢弃统计、被白名单挡住的人按次数排序。每行带上这个人最近发的一条消息，方便认出是谁、判断该不该放进来。
@@ -162,7 +162,7 @@ node scripts/ingest-knowledge-skills.mjs knowledge.md /tmp/prompts-baseline.json
 
 **现状**：bundle 原来默认启用 GitHub Source。这个部署只用飞书，但 GitHub 那块每次启动都会加载，日志里固定留一行 `pending (waiting for service: orchestrator)`。它一条触发都没产生过（537 条全部来自飞书），但每次动 Source 接口都要同步改它，测试也得跟着跑。
 
-**改法**：bundle 层把 `rice-fish-github` 也设成 `disabled: true`，和飞书对齐——开箱什么都不连，要用哪个在 profile 里显式打开。示例配置里给出了两边的启用写法。
+**改法**：bundle 层把 `aquarium-github` 也设成 `disabled: true`，和飞书对齐——开箱什么都不连，要用哪个在 profile 里显式打开。示例配置里给出了两边的启用写法。
 
 **为什么不直接删**：删 901 行是可逆的，git 里有历史。但以后再接 GitLab 或别的代码平台，得从零写一个 Source。隔离的成本是一行配置，删除的成本是重写。等确定不要了再删，不急于这一时。
 
@@ -172,7 +172,7 @@ node scripts/ingest-knowledge-skills.mjs knowledge.md /tmp/prompts-baseline.json
 - `src/app/` 里引用 PR 读取和 PR 认领的代码
 - `deployment.ts` 的 github 配置段与校验
 - `tests/` 下对应的 spec 文件
-- bundle 配置里的 `rice-fish-github` 条目
+- bundle 配置里的 `aquarium-github` 条目
 
 ## 应用补丁
 
@@ -204,8 +204,8 @@ git apply patches/customization.patch
 | `src/sources/github.ts` | 收紧 agent 发言判定 |
 | `src/sources/github-trigger.ts` | 同上 |
 | `prompts/work.md` | 追加 Team 段与 checkpoint 要求 |
-| `scripts/rice-fish` | 运维 CLI 调整 |
-| `scripts/rice-fish-tasks` | 增加 `--blocked` 准入漏斗 |
+| `scripts/aquarium` | 运维 CLI 调整 |
+| `scripts/aquarium-tasks` | 增加 `--blocked` 准入漏斗 |
 | `tests/core-engine.spec.ts` | 覆盖 checkpoint 生命周期 |
 
 其余文件和上游一致。
@@ -217,10 +217,10 @@ git apply patches/customization.patch
 **插件 id。** profile 下的 `cordis.patch.yml` 按 id 给插件传参：
 
 ```yaml
-- id: rice-fish
+- id: aquarium
   config:
     stateDir: /path/to/state
-- id: rice-fish-feishu
+- id: aquarium-feishu
   disabled: false
 ```
 
@@ -229,10 +229,10 @@ git apply patches/customization.patch
 **依赖键名。** profile 目录的 `package.json` 里，link 依赖的键名要和包名一致：
 
 ```json
-{ "dependencies": { "rice-fish": "link:/home/me/rice-fish" } }
+{ "dependencies": { "aquarium": "link:/home/me/aquarium" } }
 ```
 
-**环境变量。** 统一用 `RICE_FISH_` 前缀，覆盖代码平台账号、仓库名、飞书 bot、静默回执开关等。代码里没有旧前缀的兼容回退，写错会被直接忽略。
+**环境变量。** 统一用 `AQUARIUM_` 前缀，覆盖代码平台账号、仓库名、飞书 bot、静默回执开关等。代码里没有旧前缀的兼容回退，写错会被直接忽略。
 
 **worker 侧引用。** prepare 命令、`AGENTS.md`、运维脚本里引用包路径和变量名的地方要和上面一致。session 名 `worker-<ticket id>` 与命名无关，不需要动。
 

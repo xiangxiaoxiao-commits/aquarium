@@ -1,17 +1,17 @@
-# rice-fish bundle layer: inserts the plugins without configuration, and the agent presets its Sessions run under. The
-# profile supplies the `rice-fish` entry's stateDir (see docs/006-deployment.md and examples/profile.cordis.patch.yml); the plugin
+# aquarium bundle layer: inserts the plugins without configuration, and the agent presets its Sessions run under. The
+# profile supplies the `aquarium` entry's stateDir (see docs/006-deployment.md and examples/profile.cordis.patch.yml); the plugin
 # refuses to start without stateDir.
 - insert:
-    - id: rice-fish
-      name: rice-fish
+    - id: aquarium
+      name: aquarium
     # Both Sources start disabled: the bundle connects to nothing until a profile turns one on. This deployment takes work
     # from Feishu, so GitHub stays off; a deployment that uses a code platform turns it on in the profile instead.
-    - id: rice-fish-github
-      name: rice-fish/github-watch
+    - id: aquarium-github
+      name: aquarium/github-watch
       disabled: true
     # Requires configuring a bot CLI after enabling; see docs/006-deployment.md.
-    - id: rice-fish-feishu
-      name: rice-fish/feishu-watch
+    - id: aquarium-feishu
+      name: aquarium/feishu-watch
       disabled: true
     # The agent preset of every Executor Session (WORKER_PRESET in src/app/sessions.ts); the main Session has its own, below.
     # It is DSH's `standard` preset with only what a worker needs, and a shell whose foreground command moves to a background job
@@ -20,12 +20,12 @@
     # and forked subagents, which would run under this preset; spawned subagents run under `standard`, whose shell moves a
     # command to a background job only after 60 seconds, as a subagent's jobs are killed when it ends. A preset row has no
     # setting that hides it from the preset picker, so its name and description say whom it is for.
-    - id: rice-fish-worker-preset
+    - id: aquarium-worker-preset
       name: '@deepseek-ai/dsh-agent-preset'
       config:
-        id: rice-fish-worker
-        name: rice-fish 执行器
-        description: rice-fish 的执行器 Session 专用，不供手动选择。前台命令超 5 秒转入后台，只含执行工作所需的工具。
+        id: aquarium-worker
+        name: aquarium 执行器
+        description: aquarium 的执行器 Session 专用，不供手动选择。前台命令超 5 秒转入后台，只含执行工作所需的工具。
         order: 90
         plugins:
           - id: persona
@@ -125,12 +125,12 @@
     # only what the main Session uses: no subagents, web, file search or writes, todo list, questions to a person, presenting,
     # plan mode, plugin manager, scheduling, goals or workflows. No persona: the main Session's prompt is complete, so it has
     # no other section.
-    - id: rice-fish-router-preset
+    - id: aquarium-router-preset
       name: '@deepseek-ai/dsh-agent-preset'
       config:
-        id: rice-fish-router
-        name: rice-fish 主 Session
-        description: rice-fish 的主 Session 专用，不供手动选择。前台命令和任务等待超 5 秒转入后台，只含路由所需的工具。
+        id: aquarium-router
+        name: aquarium 主 Session
+        description: aquarium 的主 Session 专用，不供手动选择。前台命令和任务等待超 5 秒转入后台，只含路由所需的工具。
         order: 91
         plugins:
           - id: agent-instructions

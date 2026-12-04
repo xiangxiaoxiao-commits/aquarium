@@ -1,4 +1,4 @@
-# rice-fish
+# aquarium
 
 简体中文 | [English](README.en.md)
 
@@ -63,7 +63,7 @@ dispatch 层写不了代码这件事写在 `cordis.patch.yml` 里，不是靠提
 
 步骤较多，交给编码智能体一起做更省事。对它说：
 
-> 读这个仓库里的 SETUP.md，陪我一起把 rice-fish 装起来。
+> 读这个仓库里的 SETUP.md，陪我一起把 aquarium 装起来。
 
 它会一次问一个简短的问题，先给出完整计划，再逐步安装配置。
 

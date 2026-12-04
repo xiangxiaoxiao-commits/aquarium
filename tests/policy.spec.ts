@@ -266,7 +266,7 @@ describe('settings migration', () => {
 
 it('renames the variables a stored prepare command reads from earlier project names to the current one', () => {
   const settings = SettingsSchema.parse(migrateSettings({ executor: { prepare: 'git worktree add "$DSH_TAG_DIR" -b "agent/${DSH_GO_NAME}" "refs/x/$DSH_FREELANCER_TICKET"' } }))
-  expect(settings.executor.prepare).toBe('git worktree add "$RICE_FISH_DIR" -b "agent/${RICE_FISH_NAME}" "refs/x/$RICE_FISH_TICKET"')
+  expect(settings.executor.prepare).toBe('git worktree add "$AQUARIUM_DIR" -b "agent/${AQUARIUM_NAME}" "refs/x/$AQUARIUM_TICKET"')
 })
 
 it('reads a stored GitHub Source configuration that names a merge account without it', () => {

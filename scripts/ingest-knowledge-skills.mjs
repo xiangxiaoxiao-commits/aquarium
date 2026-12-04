@@ -1,4 +1,4 @@
-// 把一份大 markdown 按行区间切成多个 rice-fish skill 文本，并生成 PUT /api/prompts 的请求体。
+// 把一份大 markdown 按行区间切成多个 aquarium skill 文本，并生成 PUT /api/prompts 的请求体。
 //
 // 背景约束：自定义 skill 的 description 取正文前 120 字符（见 src/app/sessions.ts），
 // 所以每一段开头必须先写"什么时候该用我"，否则模型无法把这个 skill 路由进来。
