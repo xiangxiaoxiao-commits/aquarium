@@ -221,6 +221,32 @@ sed -i 's/"val": "dsh-superagent-worker"/"val": "aquarium-worker"/g' *.json
 
 改完重启。Session 标题里的旧包名无所谓，不影响功能。
 
+### 第三关：外部脚本读的环境变量
+
+工单环境变量的前缀跟着包名走，改名后从 `DSH_SUPERAGENT_DIR` 变成 `AQUARIUM_DIR`（`NAME`、`TICKET` 同理）。部署方自己的 `executor.prepare` 脚本、worktree 工具、skill 常常读的是旧名字。
+
+表现是工单创建成功、worker 起不来：
+
+```
+worker 16:06 报(failed): Error: The prepare command failed: ERROR: DSH_SUPERAGENT_DIR is not set
+```
+
+工单停在 `pending`，消息堆在 `undelivered` 里，人看不到任何回复。
+
+改法是让脚本两个名字都认，`AQUARIUM_*` 优先：
+
+```python
+ticket_dir = (os.environ.get("AQUARIUM_DIR") or os.environ.get("DSH_SUPERAGENT_DIR") or "").strip()
+```
+
+改完之后手动验一次，别等服务去试：
+
+```bash
+AQUARIUM_DIR=<ticket dir> AQUARIUM_NAME=<name> AQUARIUM_TICKET=<id> <prepare 命令>
+```
+
+**还要注意一个时间陷阱**：修好脚本后，卡住的工单不会自己恢复。它停在"等人"状态，判据是"最新报告之后没有人的消息"。如果引起失败的那条消息比报告早了几百毫秒，系统就认为还没人管它。这时候再发一条消息即可，积压的消息会一起投递。
+
 ### 怎么确认这次真的好了
 
 看飞书的轮询游标，这是唯一可靠的判据：
