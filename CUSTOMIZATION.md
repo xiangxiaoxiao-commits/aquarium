@@ -174,6 +174,26 @@ node scripts/ingest-knowledge-skills.mjs knowledge.md /tmp/prompts-baseline.json
 - `tests/` 下对应的 spec 文件
 - bundle 配置里的 `aquarium-github` 条目
 
+## 升级到新的包名
+
+`worker-bin/` 下的 shim 和 `worker-gitconfig` 每次启动都会重写，文件头带一行 `# Written by <包名> on every start; edits are lost.`。setup 只认当前包名和三个历史名（`dsh-tag`、`dsh-go`、`dsh-freelancer`），其它一律当外来文件，拒绝启动。
+
+换包名后第一次启动会看到：
+
+```
+worker-bin/gh was not written by aquarium; move it, or choose another state directory.
+```
+
+这时候整个 runtime 是停的——端口还在监听，但 setup 没通过，所有 Source 都不工作，消息一条也进不来。面板上的表现只是"没反应"，很容易误判成网络问题。
+
+处理办法是删掉这两个生成物再重启：
+
+```bash
+rm -rf "$STATE_DIR/worker-bin"/* "$STATE_DIR/worker-gitconfig"
+```
+
+都是启动时重写的纯生成物，不含状态，删了不影响工单和会话。删完重启，setup 会重新写一遍，文件头换成新包名。
+
 ## 应用补丁
 
 补丁以改动前的版本为基准，路径带 `a/` `b/` 前缀：
